@@ -11,7 +11,6 @@
   "panel.create": "New sandbox",
   "panel.name_placeholder": "Name",
   "panel.create_button": "Create",
-  "panel.name_required": "Enter a name for the new sandbox.",
   "action.suspend": "Pause",
   "action.resume": "Resume",
   "action.start": "Start",
@@ -20,5 +19,15 @@
   "notify.created": "Creating sandbox {name}",
   "notify.failed": "Instabox error",
   "widget.tooltip": "{running} running / {total} sandboxes",
-  "widget.error": "Instabox unavailable"
+  "widget.error": "Instabox unavailable",
+  "panel.summary": "{running} running · {paused} paused · {stopped} stopped",
+  "group.running": "Running",
+  "group.paused": "Paused",
+  "group.stopped": "Stopped",
+  "group.other": "Changing",
+  "busy.suspend": "Pausing…",
+  "busy.resume": "Resuming…",
+  "busy.start": "Starting…",
+  "busy.stop": "Stopping…",
+  "busy.create": "Creating…"
 }
