@@ -1,0 +1,41 @@
+id = "martianingreen/instabox"
+name = "Instabox"
+version = "1.0.0"
+plugin_api = 56
+author = "MartianInGreen"
+license = "MIT"
+icon = "server"
+description = "See, pause, resume, start, stop and create instabox sandboxes from a bar widget and panel."
+tags = ["instabox", "sandbox", "vm"]
+dependencies = ["instabox"]
+
+# Optional. Empty means the instabox CLI uses its own stored login
+# (`instabox login`). Scope needed: machines:read, machines:write.
+[[setting]]
+key = "api_key"
+type = "string"
+label_key = "settings.api_key.label"
+description_key = "settings.api_key.description"
+default = ""
+secret = true
+
+[[setting]]
+key = "refresh_seconds"
+type = "int"
+label_key = "settings.refresh_seconds.label"
+description_key = "settings.refresh_seconds.description"
+default = 30
+min = 10
+max = 600
+
+[[widget]]
+id = "machines"
+entry = "widget.luau"
+
+[[panel]]
+id = "panel"
+entry = "panel.luau"
+width = 460
+height = 600
+placement = "floating"
+position = "center"

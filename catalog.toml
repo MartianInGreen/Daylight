@@ -28,3 +28,16 @@ deprecated = false
 plugin_api = 56
 tags = ["ocr", "screenshot", "mistral"]
 dependencies = ["grim", "slurp", "wl-clipboard", "curl", "jq"]
+
+[[plugin]]
+id = "martianingreen/instabox"
+name = "Instabox"
+version = "1.0.0"
+author = "MartianInGreen"
+license = "MIT"
+icon = "server"
+description = "See, pause, resume, start, stop and create instabox sandboxes from a bar widget and panel."
+deprecated = false
+plugin_api = 56
+tags = ["instabox", "sandbox", "vm"]
+dependencies = ["instabox"]
