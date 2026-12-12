@@ -1,7 +1,6 @@
 --!nonstrict
 -- Bar widget: click -> region screenshot -> Mistral OCR -> clipboard.
 
-local SCRIPT = "scripts/screenshot-ocr.sh"
 local running = false
 
 local function idle()
@@ -23,8 +22,16 @@ function onClick()
     return
   end
 
+  -- Processes do not run from the plugin directory, so the script path must be absolute.
+  local dir = noctalia.pluginDir()
+  if not dir then
+    noctalia.notifyError("Screenshot OCR", "Could not resolve the plugin directory")
+    return
+  end
+  local script = dir .. "/scripts/screenshot-ocr.sh"
+
   -- Argument-array form: no shell parsing of the key or paths.
-  local ok = noctalia.runAsync({ "bash", SCRIPT, key }, function(result)
+  local ok = noctalia.runAsync({ "bash", script, key }, function(result)
     running = false
     idle()
     if result.exitCode == 0 then
