@@ -8,8 +8,15 @@ API_KEY="${1:-}"
 SCREENSHOT_FILE="/tmp/noctalia-ocr-$$.png"
 PAYLOAD_FILE="/tmp/noctalia-ocr-$$.json"
 
+notify() {
+    if [ "${SCREENSHOT_OCR_NOTIFY:-}" = "1" ] && command -v notify-send &>/dev/null; then
+        notify-send "Screenshot OCR" "$*" || true
+    fi
+}
+
 die() {
     echo "$*" >&2
+    notify "$*"
     rm -f "$SCREENSHOT_FILE" "$PAYLOAD_FILE"
     exit 1
 }
@@ -88,5 +95,5 @@ fi
 # ── Cleanup ────────────────────────────────────────────────────────
 rm -f "$SCREENSHOT_FILE" "$PAYLOAD_FILE"
 
-# Output text for the plugin to read back
+notify "Copied ${#TEXT} characters to clipboard"
 echo "$TEXT"
