@@ -5,7 +5,7 @@ local SCRIPT = "scripts/screenshot-ocr.sh"
 local running = false
 
 local function idle()
-  barWidget.setGlyph("screenshot")
+  barWidget.setGlyph("text-scan-2")
   barWidget.setTooltip("Screenshot OCR")
 end
 

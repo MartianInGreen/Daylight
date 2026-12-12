@@ -1,6 +1,6 @@
 # Screenshot OCR (Mistral)
 
-Noctalia Shell v5 bar widget plugin (Luau, `plugin_api = 56`). Click the camera icon in your bar, select a screen region, and the text gets OCR'd by Mistral OCR 4.1 and copied to your Wayland clipboard.
+Noctalia Shell v5 bar widget plugin (Luau, `plugin_api = 56`). Click the scan icon in your bar, select a screen region, and the text gets OCR'd by Mistral OCR 4.1 and copied to your Wayland clipboard.
 
 ## Requirements
 
@@ -53,4 +53,4 @@ noctalia msg plugins enable martianingreen/screenshot-ocr
 
 ## Usage
 
-Click the camera icon in the bar, select a screen region with slurp, and the OCR'd text lands in your clipboard.
+Click the scan icon in the bar, select a screen region with slurp, and the OCR'd text lands in your clipboard.
