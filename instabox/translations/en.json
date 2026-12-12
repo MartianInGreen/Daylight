@@ -29,5 +29,7 @@
   "busy.resume": "Resuming…",
   "busy.start": "Starting…",
   "busy.stop": "Stopping…",
-  "busy.create": "Creating…"
+  "busy.create": "Creating…",
+  "panel.no_gpu": "No GPU",
+  "panel.gpu_note": "CPU, memory and template come with the GPU. If none is free, it waits in line (not billed while waiting)."
 }

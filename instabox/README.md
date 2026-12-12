@@ -3,7 +3,7 @@
 Noctalia Shell v5 plugin (Luau, `plugin_api = 56`) to manage [instabox](https://instabox.sh) sandboxes.
 
 - **Bar widget** `martianingreen/instabox:machines`: shows the number of running sandboxes; click opens the panel.
-- **Panel** `martianingreen/instabox:panel`: lists sandboxes with state and size, **Pause** / **Resume** / **Start** / **Stop** buttons per sandbox, and a form to **create** one (name + template).
+- **Panel** `martianingreen/instabox:panel`: sandboxes grouped into Running / Paused / Stopped with **Pause** / **Resume** / **Start** / **Stop** per sandbox, and a form to **create** one: name, template and size, or a GPU type (T4, L4, A100, RTX 4090/5090, RTX PRO 6000, H100). GPU creates join the queue when no GPU is free.
 
 Open the panel from anywhere with `noctalia msg panel-toggle martianingreen/instabox:panel`.
 

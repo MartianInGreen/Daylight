@@ -36,6 +36,6 @@ entry = "widget.luau"
 id = "panel"
 entry = "panel.luau"
 width = 460
-height = 600
+height = 660
 placement = "floating"
 position = "center"

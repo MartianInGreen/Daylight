@@ -10,8 +10,41 @@ local templates = {}
 local templateIndex = 0 -- zero-based, as ui.select reports it
 local specs = ib.DEFAULT_SPECS
 local specIndex = nil -- zero-based; nil until set to the default size
+local gpuIndex = 0 -- zero-based; 0 is "No GPU"
 local newName = ""
 local errorMessage = nil
+
+-- GPU types from instabox.sh/docs/machines/gpu.md. A GPU machine's vCPUs,
+-- memory and template come from its GPU type and count, so choosing one
+-- replaces the template and size pickers. `price` is the all-in hourly
+-- price per GPU (GPU + its share of CPU and memory).
+local GPU_TYPES = {
+  { id = "t4", name = "Tesla T4", vcpus = 7, memGiB = 24, price = 0.572, counts = { 1, 2, 4 } },
+  { id = "l4", name = "L4", vcpus = 11, memGiB = 36, price = 0.765, counts = { 1, 2, 4 } },
+  { id = "rtx4090", name = "RTX 4090", vcpus = 12, memGiB = 24, price = 0.692, counts = { 1 } },
+  { id = "rtx5090", name = "RTX 5090", vcpus = 14, memGiB = 24, price = 1.10, counts = { 1 } },
+  { id = "a100", name = "A100 40GB", vcpus = 11, memGiB = 70, price = 2.292, counts = { 1, 2, 4 } },
+  { id = "pro6000", name = "RTX PRO 6000", vcpus = 44, memGiB = 144, price = 3.19, counts = { 1 } },
+  { id = "h100", name = "H100", vcpus = 44, memGiB = 224, price = 3.68, counts = { 1 } },
+}
+
+-- Flattened dropdown entries: index 1 is "No GPU", then one per type x count.
+local GPU_OPTIONS = { { label = nil } }
+for _, g in ipairs(GPU_TYPES) do
+  for _, n in ipairs(g.counts) do
+    table.insert(GPU_OPTIONS, {
+      arg = if n == 1 then g.id else (g.id .. ":" .. n),
+      label = string.format(
+        "%s%s · %d vCPU · %d GB · $%.2f/h",
+        g.name,
+        if n == 1 then "" else (" ×" .. n),
+        g.vcpus * n,
+        g.memGiB * n,
+        g.price * n
+      ),
+    })
+  end
+end
 local pending = {} -- machine id -> verb in flight
 local showCreate = false
 local creating = false
@@ -119,16 +152,25 @@ local function create()
   creating = true
   render()
   local args = { "create", "--name", name, "--no-wait", "--json" }
-  if templates[templateIndex + 1] then
-    table.insert(args, "--template")
-    table.insert(args, templates[templateIndex + 1])
-  end
-  local spec = specs[(specIndex or 0) + 1]
-  if spec then
-    table.insert(args, "--vcpus")
-    table.insert(args, tostring(spec.vcpus))
-    table.insert(args, "--mem-mib")
-    table.insert(args, tostring(spec.memMiB))
+  local gpu = GPU_OPTIONS[gpuIndex + 1]
+  if gpu and gpu.arg then
+    -- Size and template follow from the GPU. --queue: when every GPU of the
+    -- type is busy, wait in line (unbilled) instead of failing.
+    table.insert(args, "--gpu")
+    table.insert(args, gpu.arg)
+    table.insert(args, "--queue")
+  else
+    if templates[templateIndex + 1] then
+      table.insert(args, "--template")
+      table.insert(args, templates[templateIndex + 1])
+    end
+    local spec = specs[(specIndex or 0) + 1]
+    if spec then
+      table.insert(args, "--vcpus")
+      table.insert(args, tostring(spec.vcpus))
+      table.insert(args, "--mem-mib")
+      table.insert(args, tostring(spec.memMiB))
+    end
   end
   ib.run(args, function(result)
     creating = false
@@ -329,61 +371,79 @@ local function createForm()
   for _, s in ipairs(specs) do
     table.insert(specLabels, ib.specLabel(s))
   end
-
-  local options = {}
-  if #templates > 0 then
-    table.insert(
-      options,
-      ui.select({
-        key = "new-template",
-        options = templates,
-        selectedIndex = templateIndex,
-        flexGrow = 1,
-        onChange = function(index)
-          templateIndex = tonumber(index) or 0
-        end,
-      })
-    )
+  local gpuLabels = {}
+  for i, o in ipairs(GPU_OPTIONS) do
+    gpuLabels[i] = o.label or noctalia.tr("panel.no_gpu")
   end
-  table.insert(
-    options,
-    ui.select({
-      key = "new-size",
-      options = specLabels,
-      selectedIndex = specIndex,
+  local hasGpu = gpuIndex > 0
+
+  -- ui.select is value-driven: the host shows the selectedIndex of the last
+  -- render, so every onChange must store the pick and render again.
+  local function picker(key, labels, selected, onPick)
+    return ui.select({
+      key = key,
+      options = labels,
+      selectedIndex = selected,
       flexGrow = 1,
+      enabled = not creating,
       onChange = function(index)
-        specIndex = tonumber(index) or 0
+        onPick(tonumber(index) or 0)
+        render()
       end,
     })
-  )
-  table.insert(
-    options,
-    ui.button({
-      text = if creating then noctalia.tr("busy.create") else noctalia.tr("panel.create_button"),
-      variant = "primary",
-      width = 96,
-      enabled = not creating,
-      onClick = create,
+  end
+
+  -- Machine row: template + size, or, with a GPU, a note that both follow from it.
+  local sizeRow
+  if hasGpu then
+    sizeRow = ui.row({ key = "gpu-note", height = 38, align = "center", paddingH = 4 }, {
+      ui.label({ text = noctalia.tr("panel.gpu_note"), color = "on_surface_variant", fontSize = 12, maxLines = 2 }),
     })
-  )
+  else
+    local cells = {}
+    if #templates > 0 then
+      table.insert(cells, picker("new-template", templates, templateIndex, function(i)
+        templateIndex = i
+      end))
+    end
+    table.insert(cells, picker("new-size", specLabels, specIndex, function(i)
+      specIndex = i
+    end))
+    sizeRow = ui.row({ key = "machine-row", gap = 8, align = "center" }, cells)
+  end
 
   return ui.column({ key = "create", gap = 8 }, {
     ui.label({ text = noctalia.tr("panel.create"), color = "on_surface", fontWeight = "medium" }),
-    ui.input({
-      key = "new-name",
-      value = newName,
-      placeholder = noctalia.tr("panel.name_placeholder"),
-      focus = true,
-      onChange = function(value)
-        newName = value
-      end,
-      onSubmit = function(value)
-        newName = value
-        create()
-      end,
+    ui.row({ gap = 8, align = "center" }, {
+      ui.input({
+        key = "new-name",
+        value = newName,
+        placeholder = noctalia.tr("panel.name_placeholder"),
+        focus = true,
+        flexGrow = 1,
+        enabled = not creating,
+        onChange = function(value)
+          newName = value
+        end,
+        onSubmit = function(value)
+          newName = value
+          create()
+        end,
+      }),
+      ui.button({
+        text = if creating then noctalia.tr("busy.create") else noctalia.tr("panel.create_button"),
+        variant = "primary",
+        width = 96,
+        enabled = not creating,
+        onClick = create,
+      }),
     }),
-    ui.row({ gap = 8, align = "center" }, options),
+    ui.row({ gap = 8, align = "center" }, {
+      picker("new-gpu", gpuLabels, gpuIndex, function(i)
+        gpuIndex = i
+      end),
+    }),
+    sizeRow,
   })
 end
 
