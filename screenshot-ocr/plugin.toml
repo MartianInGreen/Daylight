@@ -1,0 +1,23 @@
+id = "martianingreen/screenshot-ocr"
+name = "Screenshot OCR (Mistral)"
+version = "2.0.0"
+plugin_api = 56
+author = "MartianHannah"
+license = "MIT"
+icon = "screenshot"
+description = "Select a screen region, OCR it with Mistral OCR 4.1 and copy the text to the clipboard."
+tags = ["ocr", "screenshot", "mistral"]
+dependencies = ["grim", "slurp", "wl-clipboard", "curl", "jq"]
+
+# Plugin-level setting, edited under Settings -> Plugins.
+[[setting]]
+key = "mistral_api_key"
+type = "string"
+label_key = "settings.mistral_api_key.label"
+description_key = "settings.mistral_api_key.description"
+default = ""
+secret = true
+
+[[widget]]
+id = "capture"
+entry = "widget.luau"

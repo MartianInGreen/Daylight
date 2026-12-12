@@ -15,3 +15,16 @@ deprecated = false
 plugin_api = 23
 tags = ["launcher", "utility"]
 dependencies = []
+
+[[plugin]]
+id = "martianingreen/screenshot-ocr"
+name = "Screenshot OCR (Mistral)"
+version = "2.0.0"
+author = "MartianHannah"
+license = "MIT"
+icon = "screenshot"
+description = "Select a screen region, OCR it with Mistral OCR 4.1 and copy the text to the clipboard."
+deprecated = false
+plugin_api = 56
+tags = ["ocr", "screenshot", "mistral"]
+dependencies = ["grim", "slurp", "wl-clipboard", "curl", "jq"]

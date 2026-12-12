@@ -1,0 +1,4 @@
+{
+  "settings.mistral_api_key.label": "Mistral API key",
+  "settings.mistral_api_key.description": "Create a key at console.mistral.ai/api-keys."
+}
