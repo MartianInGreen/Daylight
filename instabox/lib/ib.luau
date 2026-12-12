@@ -65,15 +65,18 @@ function M.listTemplates(onDone)
       onDone(nil, M.errorText(result))
       return
     end
-    local names = {}
+    local names, seen = {}, {}
+    local function add(n)
+      if n and not seen[n] then
+        seen[n] = true
+        table.insert(names, n)
+      end
+    end
     for _, t in ipairs(listOf(noctalia.json.decode(result.stdout), "templates")) do
       if type(t) == "string" then
-        table.insert(names, t)
+        add(t)
       elseif type(t) == "table" and t.creatable ~= false then
-        local n = t.name or t.id
-        if n then
-          table.insert(names, n)
-        end
+        add(t.name or t.id)
       end
     end
     onDone(names, nil)

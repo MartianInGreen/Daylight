@@ -8,7 +8,8 @@ local templates = {}
 local templateIndex = 0 -- zero-based, as ui.select reports it
 local newName = ""
 local errorMessage = nil
-local busy = false
+local pending = {}
+local showCreate = false
 
 local render
 
@@ -29,17 +30,17 @@ local function refresh()
   end)
 end
 
-local function act(verb, machine)
-  if busy then
+local function act(verb, machine, label)
+  local id = machine.id or machine.name
+  if pending[id] then
     return
   end
-  busy = true
-  ib.run({ verb, machine.id or machine.name, "--json" }, function(result)
-    busy = false
+  pending[id] = label or verb
+  render()
+  ib.run({ verb, id, "--json" }, function(result)
+    pending[id] = nil
     if result.exitCode ~= 0 then
       noctalia.notifyError(noctalia.tr("notify.failed"), ib.errorText(result))
-    else
-      noctalia.notify("Instabox", noctalia.tr("notify.done", { action = verb, name = machine.name or "" }))
     end
     refresh()
   end, 120000)
@@ -62,60 +63,137 @@ local function create()
     else
       noctalia.notify("Instabox", noctalia.tr("notify.created", { name = name }))
       newName = ""
+      showCreate = false
     end
     refresh()
   end, 60000)
 end
 
--- Which verbs apply in which state.
-local VERBS = {
-  running = { "suspend", "stop" },
-  suspended = { "resume", "stop" },
-  paused = { "resume", "stop" },
-  stopped = { "start" },
+-- Primary action per state, plus whether Stop is also offered.
+local PRIMARY = {
+  running = { verb = "suspend", glyph = "player-pause", busy = "pausing" },
+  suspended = { verb = "resume", glyph = "player-play", busy = "resuming" },
+  paused = { verb = "resume", glyph = "player-play", busy = "resuming" },
+  stopped = { verb = "start", glyph = "player-play", busy = "starting" },
 }
+local CAN_STOP = { running = true, suspended = true, paused = true }
+local ORDER = { running = 1, suspended = 2, paused = 2, stopped = 3 }
+
 
 local function stateColor(state)
   if state == "running" then
     return "primary"
   elseif state == "suspended" or state == "paused" then
-    return "secondary"
+    return "tertiary"
   end
   return "on_surface_variant"
 end
 
+local function key(m)
+  return m.id or m.name
+end
+
+local function sorted(list)
+  local copy = {}
+  for _, m in ipairs(list) do
+    table.insert(copy, m)
+  end
+  table.sort(copy, function(x, y)
+    local ox, oy = ORDER[x.state] or 4, ORDER[y.state] or 4
+    if ox ~= oy then
+      return ox < oy
+    end
+    return tostring(x.name) < tostring(y.name)
+  end)
+  return copy
+end
+
 local function machineRow(m)
-  local buttons = {}
-  for _, verb in ipairs(VERBS[m.state] or {}) do
+  local primary = PRIMARY[m.state]
+  local controls = {}
+  if pending[key(m)] then
+    table.insert(controls, ui.label({ text = pending[key(m)] .. "…", color = "on_surface_variant" }))
+  else
+    if primary then
+      table.insert(
+        controls,
+        ui.button({
+          glyph = primary.glyph,
+          variant = "primary",
+          tooltip = noctalia.tr("action." .. primary.verb),
+          onClick = function()
+            act(primary.verb, m, primary.busy)
+          end,
+        })
+      )
+    end
+    if CAN_STOP[m.state] then
+      table.insert(
+        controls,
+        ui.button({
+          glyph = "player-stop",
+          variant = "outline",
+          tooltip = noctalia.tr("action.stop"),
+          onClick = function()
+            act("stop", m, "stopping")
+          end,
+        })
+      )
+    end
+  end
+  local detail = {}
+  if m.vcpus then
+    table.insert(detail, tostring(m.vcpus) .. " vCPU")
+  end
+  if m.memMiB then
+    table.insert(detail, tostring(math.floor(m.memMiB / 1024)) .. " GB")
+  end
+  local sub = tostring(m.state)
+  if #detail > 0 then
+    sub = sub .. " · " .. table.concat(detail, " · ")
+  end
+  return ui.row({ gap = 10, align = "center" }, {
+    ui.glyph({ glyph = "circle-filled", size = 10, color = stateColor(m.state) }),
+    ui.column({ gap = 1, flex = 1 }, {
+      ui.label({ text = m.name or m.id or "?", color = "on_surface" }),
+      ui.label({ text = sub, color = "on_surface_variant", fontSize = 12 }),
+    }),
+    ui.row({ gap = 6 }, controls),
+  })
+end
+
+local function createForm()
+  local fields = {
+    ui.input({
+      value = newName,
+      placeholder = noctalia.tr("panel.name_placeholder"),
+      onChange = function(value)
+        newName = value
+      end,
+    }),
+  }
+  if #templates > 0 then
     table.insert(
-      buttons,
-      ui.button({
-        text = noctalia.tr("action." .. (verb == "suspend" and "suspend" or verb)),
-        variant = if verb == "stop" then "outline" else "primary",
-        onClick = function()
-          act(verb, m)
+      fields,
+      ui.select({
+        options = templates,
+        selectedIndex = templateIndex,
+        onChange = function(index)
+          templateIndex = tonumber(index) or 0
         end,
       })
     )
   end
-  local size = ""
-  if m.vcpus then
-    size = tostring(m.vcpus) .. " vCPU"
-    if m.memMiB then
-      size = size .. " · " .. tostring(math.floor(m.memMiB / 1024)) .. " GB"
-    end
-  end
-  return ui.row({ gap = 8, align = "center", justify = "space_between" }, {
-    ui.column({ gap = 2 }, {
-      ui.label({ text = m.name or m.id or "?", color = "on_surface" }),
-      ui.label({ text = tostring(m.state) .. (size ~= "" and (" · " .. size) or ""), color = stateColor(m.state) }),
-    }),
-    ui.row({ gap = 6 }, buttons),
-  })
+  table.insert(
+    fields,
+    ui.button({ text = noctalia.tr("panel.create_button"), glyph = "plus", variant = "primary", onClick = create })
+  )
+  return ui.column({ gap = 8 }, fields)
 end
 
 render = function()
   local rows = {}
+  local running = 0
   if errorMessage then
     table.insert(rows, ui.label({ text = errorMessage, color = "error" }))
   end
@@ -126,46 +204,40 @@ render = function()
   elseif #machines == 0 then
     table.insert(rows, ui.label({ text = noctalia.tr("panel.empty"), color = "on_surface_variant" }))
   else
-    for _, m in ipairs(machines) do
+    for _, m in ipairs(sorted(machines)) do
+      if m.state == "running" then
+        running = running + 1
+      end
       table.insert(rows, machineRow(m))
     end
   end
 
-  local createRow = { ui.label({ text = noctalia.tr("panel.create"), color = "on_surface" }) }
-  table.insert(
-    createRow,
-    ui.input({
-      value = newName,
-      placeholder = noctalia.tr("panel.name_placeholder"),
-      onChange = function(value)
-        newName = value
-      end,
-    })
-  )
-  if #templates > 0 then
-    table.insert(
-      createRow,
-      ui.select({
-        options = templates,
-        selectedIndex = templateIndex,
-        onChange = function(index)
-          templateIndex = tonumber(index) or 0
+  local subtitle = machines and noctalia.tr("widget.tooltip", { running = running, total = #machines }) or ""
+  local children = {
+    ui.row({ gap = 8, align = "center" }, {
+      ui.column({ gap = 1, flex = 1 }, {
+        ui.label({ text = noctalia.tr("panel.title"), color = "on_surface", fontSize = 16 }),
+        ui.label({ text = subtitle, color = "on_surface_variant", fontSize = 12 }),
+      }),
+      ui.button({ glyph = "refresh", variant = "outline", tooltip = noctalia.tr("panel.refresh"), onClick = refresh }),
+      ui.button({
+        glyph = if showCreate then "x" else "plus",
+        variant = if showCreate then "outline" else "primary",
+        tooltip = noctalia.tr("panel.create"),
+        onClick = function()
+          showCreate = not showCreate
+          render()
         end,
-      })
-    )
-  end
-  table.insert(createRow, ui.button({ text = noctalia.tr("panel.create_button"), variant = "primary", onClick = create }))
-
-  panel.render(ui.column({ gap = 12, padding = 16 }, {
-    ui.row({ gap = 8, align = "center", justify = "space_between" }, {
-      ui.label({ text = noctalia.tr("panel.title"), color = "on_surface" }),
-      ui.button({ text = noctalia.tr("panel.refresh"), glyph = "refresh", variant = "outline", onClick = refresh }),
+      }),
     }),
     ui.separator({}),
-    ui.scroll({}, { ui.column({ gap = 10 }, rows) }),
-    ui.separator({}),
-    ui.column({ gap = 8 }, createRow),
-  }))
+    ui.scroll({}, { ui.column({ gap = 12 }, rows) }),
+  }
+  if showCreate then
+    table.insert(children, ui.separator({}))
+    table.insert(children, createForm())
+  end
+  panel.render(ui.column({ gap = 12, padding = 16 }, children))
 end
 
 function onOpen(_context)
