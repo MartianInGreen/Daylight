@@ -8,6 +8,8 @@ local ib = require("./lib/ib.luau")
 local machines = nil -- nil until the first listing arrives
 local templates = {}
 local templateIndex = 0 -- zero-based, as ui.select reports it
+local specs = ib.DEFAULT_SPECS
+local specIndex = nil -- zero-based; nil until set to the default size
 local newName = ""
 local errorMessage = nil
 local pending = {} -- machine id -> verb in flight
@@ -120,6 +122,13 @@ local function create()
   if templates[templateIndex + 1] then
     table.insert(args, "--template")
     table.insert(args, templates[templateIndex + 1])
+  end
+  local spec = specs[(specIndex or 0) + 1]
+  if spec then
+    table.insert(args, "--vcpus")
+    table.insert(args, tostring(spec.vcpus))
+    table.insert(args, "--mem-mib")
+    table.insert(args, tostring(spec.memMiB))
   end
   ib.run(args, function(result)
     creating = false
@@ -302,14 +311,70 @@ local function summary()
   return noctalia.tr("panel.summary", counts)
 end
 
+-- The CLI's default size is 4 vCPU / 8 GB; preselect it when the plan has it.
+local function defaultSpecIndex()
+  for i, s in ipairs(specs) do
+    if s.vcpus == 4 then
+      return i - 1
+    end
+  end
+  return 0
+end
+
 local function createForm()
-  local fields = {
+  if specIndex == nil or specIndex >= #specs then
+    specIndex = defaultSpecIndex()
+  end
+  local specLabels = {}
+  for _, s in ipairs(specs) do
+    table.insert(specLabels, ib.specLabel(s))
+  end
+
+  local options = {}
+  if #templates > 0 then
+    table.insert(
+      options,
+      ui.select({
+        key = "new-template",
+        options = templates,
+        selectedIndex = templateIndex,
+        flexGrow = 1,
+        onChange = function(index)
+          templateIndex = tonumber(index) or 0
+        end,
+      })
+    )
+  end
+  table.insert(
+    options,
+    ui.select({
+      key = "new-size",
+      options = specLabels,
+      selectedIndex = specIndex,
+      flexGrow = 1,
+      onChange = function(index)
+        specIndex = tonumber(index) or 0
+      end,
+    })
+  )
+  table.insert(
+    options,
+    ui.button({
+      text = if creating then noctalia.tr("busy.create") else noctalia.tr("panel.create_button"),
+      variant = "primary",
+      width = 96,
+      enabled = not creating,
+      onClick = create,
+    })
+  )
+
+  return ui.column({ key = "create", gap = 8 }, {
+    ui.label({ text = noctalia.tr("panel.create"), color = "on_surface", fontWeight = "medium" }),
     ui.input({
       key = "new-name",
       value = newName,
       placeholder = noctalia.tr("panel.name_placeholder"),
       focus = true,
-      flexGrow = 1,
       onChange = function(value)
         newName = value
       end,
@@ -318,34 +383,7 @@ local function createForm()
         create()
       end,
     }),
-  }
-  if #templates > 0 then
-    table.insert(
-      fields,
-      ui.select({
-        key = "new-template",
-        options = templates,
-        selectedIndex = templateIndex,
-        width = 150,
-        onChange = function(index)
-          templateIndex = tonumber(index) or 0
-        end,
-      })
-    )
-  end
-  table.insert(
-    fields,
-    ui.button({
-      text = if creating then noctalia.tr("busy.create") else noctalia.tr("panel.create_button"),
-      variant = "primary",
-      width = 84,
-      enabled = not creating,
-      onClick = create,
-    })
-  )
-  return ui.column({ key = "create", gap = 8 }, {
-    ui.label({ text = noctalia.tr("panel.create"), color = "on_surface", fontWeight = "medium" }),
-    ui.row({ gap = 8, align = "center" }, fields),
+    ui.row({ gap = 8, align = "center" }, options),
   })
 end
 
@@ -384,5 +422,10 @@ function onOpen(_context)
       templates = names
       render()
     end
+  end)
+  ib.listSpecs(function(list)
+    specs = list
+    specIndex = nil -- re-pick the default against the plan's sizes
+    render()
   end)
 end

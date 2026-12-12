@@ -83,4 +83,61 @@ function M.listTemplates(onDone)
   end)
 end
 
+-- Sizes a new sandbox can have: { { vcpus = 4, memMiB = 8192 }, ... }.
+-- Read from the first allowedSpecs found in `workspace ls --json` (the
+-- personal org is listed first); falls back to the sizes every paid plan has.
+M.DEFAULT_SPECS = {
+  { vcpus = 2, memMiB = 4096 },
+  { vcpus = 4, memMiB = 8192 },
+  { vcpus = 8, memMiB = 16384 },
+}
+
+local function findSpecs(node, depth)
+  if type(node) ~= "table" or depth > 6 then
+    return nil
+  end
+  if type(node.allowedSpecs) == "table" then
+    return node.allowedSpecs
+  end
+  for _, child in pairs(node) do
+    local found = findSpecs(child, depth + 1)
+    if found then
+      return found
+    end
+  end
+  return nil
+end
+
+-- onDone(specs): always a non-empty list, sorted smallest first.
+function M.listSpecs(onDone)
+  return M.run({ "workspace", "ls", "--json" }, function(result)
+    local specs = {}
+    if result.exitCode == 0 then
+      local decoded = noctalia.json.decode(result.stdout)
+      -- An array lists the personal org first; search it before the rest.
+      local raw = (type(decoded) == "table" and findSpecs(decoded[1], 0)) or findSpecs(decoded, 0) or {}
+      for _, s in ipairs(raw) do
+        if type(s) == "table" then
+          local cpus = tonumber(s.vcpus or s.vCPUs)
+          local mem = tonumber(s.memMiB or s.memMib or s.mem_mib)
+          if cpus and mem then
+            table.insert(specs, { vcpus = cpus, memMiB = mem })
+          end
+        end
+      end
+      table.sort(specs, function(a, b)
+        if a.vcpus ~= b.vcpus then
+          return a.vcpus < b.vcpus
+        end
+        return a.memMiB < b.memMiB
+      end)
+    end
+    onDone(if #specs > 0 then specs else M.DEFAULT_SPECS)
+  end)
+end
+
+function M.specLabel(s)
+  return string.format("%d vCPU · %d GB", s.vcpus, math.floor(s.memMiB / 1024 + 0.5))
+end
+
 return M
