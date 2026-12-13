@@ -96,6 +96,8 @@ local OTHER = {
   fill = "on_surface/0.04",
 }
 
+local DASHBOARD_URL = "https://dashboard.instabox.sh/machines"
+
 local render
 
 local function idOf(m)
@@ -454,6 +456,10 @@ render = function()
         ui.label({ text = noctalia.tr("panel.title"), color = "on_surface", fontSize = 16, fontWeight = "semibold" }),
         ui.label({ text = summary(), color = "on_surface_variant", fontSize = 12 }),
       }),
+      iconButton("external-link", noctalia.tr("panel.dashboard"), "ghost", function()
+        noctalia.runAsync({ "xdg-open", DASHBOARD_URL })
+        panel.close()
+      end),
       iconButton("refresh", noctalia.tr("panel.refresh"), "ghost", refresh),
       iconButton(
         if showCreate then "x" else "plus",
