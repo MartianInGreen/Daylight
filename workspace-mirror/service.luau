@@ -1,0 +1,596 @@
+--!nonstrict
+-- Workspace Mirror service.
+--
+-- Watches Umbriel's workspace list through noctalia.compositor.subscribe and
+-- runs at most one wl-mirror instance. While the selected workspace is active,
+-- wl-mirror captures its output live. When the workspace is no longer active,
+-- the mirror is frozen so the destination keeps the last frame; it unfreezes
+-- when the workspace is active again. The mirror process is stopped only when
+-- the user turns the rule off, the destination disappears, or the source
+-- output changes.
+
+local DATA_DIR = noctalia.pluginDataDir()
+local PLUGIN_DIR = noctalia.pluginDir()
+local SCRIPT = PLUGIN_DIR and (PLUGIN_DIR .. "/scripts/mirror.sh") or nil
+local SELECTION_FILE = DATA_DIR and (DATA_DIR .. "/selection.json") or nil
+local RUN_FILE = DATA_DIR and (DATA_DIR .. "/mirror.run") or nil
+local FROZEN_FILE = DATA_DIR and (DATA_DIR .. "/frozen") or nil
+local ERROR_FILE = DATA_DIR and (DATA_DIR .. "/mirror.stderr") or nil
+local CTL_FILE = DATA_DIR and (DATA_DIR .. "/mirror.ctl") or nil
+
+local commandAvailable = noctalia.commandExists("wl-mirror") and noctalia.commandExists("bash")
+local compositorAvailable = noctalia.compositor.name() == "umbriel"
+
+local workspaces = {}
+local outputs = {}
+local selection = { workspace = nil, target = nil }
+local enabled = false
+local processActive = false
+local currentSource = nil
+local currentTarget = nil
+local stopRequested = false
+local restartAfterStop = false
+local frozenDesired = false
+local processReady = false
+local phase = "stopped"
+local message = ""
+local notifiedError = false
+local reconcile
+
+local function tr(key, values)
+  return noctalia.tr(key, values)
+end
+
+local function shellQuote(value)
+  return "'" .. string.gsub(tostring(value), "'", "'\\''") .. "'"
+end
+
+local function findWorkspace(id)
+  if id == nil then
+    return nil
+  end
+  for _, workspace in ipairs(workspaces) do
+    if workspace.id == id then
+      return workspace
+    end
+  end
+  return nil
+end
+
+local function outputConnected(name)
+  if name == nil then
+    return false
+  end
+  for _, output in ipairs(outputs) do
+    if output.name == name then
+      return true
+    end
+  end
+  return false
+end
+
+local function refreshOutputs()
+  local list = noctalia.outputs() or {}
+  local nextOutputs = {}
+  for _, output in ipairs(list) do
+    if type(output.name) == "string" and output.name ~= "" then
+      table.insert(nextOutputs, {
+        name = output.name,
+        description = output.description or "",
+      })
+    end
+  end
+  table.sort(nextOutputs, function(left, right)
+    return left.name < right.name
+  end)
+  outputs = nextOutputs
+end
+
+local function publish()
+  noctalia.state.set("workspace_mirror_state", {
+    available = commandAvailable and compositorAvailable and DATA_DIR ~= nil and SCRIPT ~= nil,
+    command_available = commandAvailable,
+    compositor_available = compositorAvailable,
+    phase = phase,
+    enabled = enabled,
+    message = message or "",
+    selection = {
+      workspace = selection.workspace,
+      target = selection.target,
+    },
+    workspaces = workspaces,
+    outputs = outputs,
+    source_output = currentSource,
+  })
+end
+
+local function saveSelection()
+  if SELECTION_FILE == nil then
+    return
+  end
+  noctalia.writeFile(
+    SELECTION_FILE,
+    noctalia.json.encode({
+      workspace = selection.workspace,
+      target = selection.target,
+      enabled = enabled,
+    })
+  )
+end
+
+local function loadSelection()
+  if SELECTION_FILE == nil then
+    return
+  end
+  local raw = noctalia.readFile(SELECTION_FILE)
+  if raw == nil or raw == "" then
+    return
+  end
+  local decoded = noctalia.json.decode(raw)
+  if type(decoded) ~= "table" then
+    return
+  end
+  if type(decoded.workspace) == "string" and decoded.workspace ~= "" then
+    selection.workspace = decoded.workspace
+  end
+  if type(decoded.target) == "string" and decoded.target ~= "" then
+    selection.target = decoded.target
+  end
+  enabled = decoded.enabled == true
+end
+
+local function writeFrozenMarker(value)
+  if FROZEN_FILE ~= nil then
+    noctalia.writeFile(FROZEN_FILE, if value then "1\n" else "0\n")
+  end
+end
+
+-- Write an option line straight into wl-mirror's stdin FIFO. This is spawned
+-- without a shell parse of user data (only the fixed option and data path are
+-- quoted), and takes a few milliseconds so a workspace switch can beat the
+-- first animation frame instead of freezing halfway through it.
+local function sendControl(option)
+  if CTL_FILE == nil then
+    return false
+  end
+  local command = "printf '%s\\n' "
+    .. shellQuote(option)
+    .. " > "
+    .. shellQuote(CTL_FILE)
+  local started = noctalia.runAsync({ "sh", "-c", command }, function(result)
+    if result.exitCode ~= 0 then
+      noctalia.log("workspace-mirror: stream command failed: " .. tostring(result.stderr or ""))
+    end
+  end, 1000)
+  if not started then
+    noctalia.log("workspace-mirror: could not start stream command")
+  end
+  return started
+end
+
+local function setFrozenDesired(value, immediate)
+  frozenDesired = value
+  writeFrozenMarker(value)
+  if immediate and processActive and processReady then
+    sendControl(if value then "--freeze" else "--unfreeze")
+  end
+end
+
+local function cleanupRuntimeFiles(keepFrozen)
+  if RUN_FILE ~= nil then
+    noctalia.removeFile(RUN_FILE)
+  end
+  if CTL_FILE ~= nil then
+    noctalia.removeFile(CTL_FILE)
+  end
+  if ERROR_FILE ~= nil then
+    noctalia.removeFile(ERROR_FILE)
+  end
+  if not keepFrozen and FROZEN_FILE ~= nil then
+    noctalia.removeFile(FROZEN_FILE)
+  end
+end
+
+local function readError(fallback)
+  if ERROR_FILE == nil then
+    return fallback
+  end
+  local text = noctalia.string.trim(noctalia.readFile(ERROR_FILE) or "")
+  if text == "" then
+    return fallback
+  end
+  return string.match(text, "[^\n]+") or text
+end
+
+local function notifyErrorOnce(text)
+  if notifiedError then
+    return
+  end
+  notifiedError = true
+  noctalia.notifyError(tr("title"), text)
+end
+
+local function handleStreamLine(raw)
+  local line = noctalia.string.trim(raw or "")
+
+  if line == "started" then
+    processReady = true
+    if processActive and enabled and not stopRequested then
+      if frozenDesired then
+        sendControl("--freeze")
+      end
+      phase = if frozenDesired then "frozen" else "live"
+      message = if frozenDesired then tr("service.frozen") else tr("service.live")
+      notifiedError = false
+      publish()
+    end
+  elseif line == "stopped" then
+    processActive = false
+    processReady = false
+    currentSource = nil
+    currentTarget = nil
+    stopRequested = false
+    restartAfterStop = false
+    if enabled then
+      reconcile()
+    else
+      phase = "stopped"
+      message = tr("service.stopped")
+      setFrozenDesired(false, false)
+      cleanupRuntimeFiles(false)
+      publish()
+    end
+  elseif string.match(line, "^failed:") ~= nil then
+    processActive = false
+    processReady = false
+    currentSource = nil
+    currentTarget = nil
+    stopRequested = false
+    restartAfterStop = false
+    phase = "error"
+    message = readError(tr("service.failed"))
+    setFrozenDesired(false, false)
+    cleanupRuntimeFiles(false)
+    publish()
+    if enabled then
+      notifyErrorOnce(message)
+    end
+  elseif string.match(line, "^exited:") ~= nil then
+    local code = tonumber(string.match(line, "^exited:(%d+)$")) or -1
+    local wasStopping = stopRequested
+    processActive = false
+    processReady = false
+    currentSource = nil
+    currentTarget = nil
+    stopRequested = false
+    restartAfterStop = false
+    if wasStopping and not enabled then
+      phase = "stopped"
+      message = tr("service.stopped")
+      setFrozenDesired(false, false)
+      cleanupRuntimeFiles(false)
+      publish()
+    else
+      phase = "error"
+      message = readError(tr("service.exited", { code = code }))
+      setFrozenDesired(false, false)
+      cleanupRuntimeFiles(false)
+      publish()
+      if enabled then
+        notifyErrorOnce(message)
+      end
+    end
+  end
+end
+
+local function startProcess(source, target)
+  if not commandAvailable then
+    phase = "error"
+    message = tr("service.missing_wl_mirror")
+    publish()
+    return
+  end
+  if not compositorAvailable then
+    phase = "error"
+    message = tr("service.missing_compositor")
+    publish()
+    return
+  end
+  if DATA_DIR == nil or SCRIPT == nil or RUN_FILE == nil or FROZEN_FILE == nil then
+    phase = "error"
+    message = tr("service.data_unavailable")
+    publish()
+    return
+  end
+  if processActive then
+    return
+  end
+
+  local ok, err = noctalia.writeFile(RUN_FILE, tostring(source) .. "\n" .. tostring(target) .. "\n")
+  if not ok then
+    phase = "error"
+    message = err or tr("service.data_unavailable")
+    publish()
+    return
+  end
+  if ERROR_FILE ~= nil then
+    noctalia.writeFile(ERROR_FILE, "")
+  end
+  setFrozenDesired(false, false)
+
+  currentSource = source
+  currentTarget = target
+  processActive = true
+  processReady = false
+  stopRequested = false
+  restartAfterStop = false
+  phase = "starting"
+  message = tr("service.starting")
+  publish()
+
+  local command = "exec bash "
+    .. shellQuote(SCRIPT)
+    .. " "
+    .. shellQuote(source)
+    .. " "
+    .. shellQuote(target)
+    .. " "
+    .. shellQuote(DATA_DIR)
+  local accepted = noctalia.runStream(command, handleStreamLine)
+  if not accepted then
+    processActive = false
+    processReady = false
+    currentSource = nil
+    currentTarget = nil
+    phase = "error"
+    message = tr("service.launch_failed")
+    setFrozenDesired(false, false)
+    cleanupRuntimeFiles(false)
+    publish()
+    if enabled then
+      notifyErrorOnce(message)
+    end
+  end
+end
+
+local function stopProcess(restart)
+  if not processActive then
+    if restart and enabled then
+      reconcile()
+    end
+    return
+  end
+  if stopRequested then
+    restartAfterStop = restartAfterStop or restart
+    return
+  end
+  stopRequested = true
+  restartAfterStop = restart == true
+  phase = "stopping"
+  message = tr("service.stopping")
+  publish()
+  -- Deleting the marker makes the wrapper loop stop wl-mirror and print
+  -- "stopped"; the stream callback then reconciles the new state.
+  if RUN_FILE ~= nil then
+    noctalia.removeFile(RUN_FILE)
+  end
+end
+
+reconcile = function()
+  refreshOutputs()
+
+  if not enabled then
+    if processActive then
+      stopProcess(false)
+      return
+    end
+    phase = "stopped"
+    message = tr("service.stopped")
+    setFrozenDesired(false, false)
+    cleanupRuntimeFiles(false)
+    publish()
+    return
+  end
+
+  if not commandAvailable then
+    phase = "error"
+    message = tr("service.missing_wl_mirror")
+    publish()
+    return
+  end
+  if not compositorAvailable then
+    phase = "error"
+    message = tr("service.missing_compositor")
+    publish()
+    return
+  end
+  if DATA_DIR == nil or SCRIPT == nil or RUN_FILE == nil or FROZEN_FILE == nil then
+    phase = "error"
+    message = tr("service.data_unavailable")
+    publish()
+    return
+  end
+
+  if selection.workspace == nil or selection.target == nil then
+    phase = "waiting"
+    message = tr("service.waiting")
+    publish()
+    return
+  end
+
+  local targetConnected = outputConnected(selection.target)
+  if not targetConnected then
+    if processActive then
+      stopProcess(false)
+    else
+      phase = "waiting"
+      message = tr("service.target_missing")
+      publish()
+    end
+    return
+  end
+
+  local workspace = findWorkspace(selection.workspace)
+  local activeOutput = workspace ~= nil and workspace.output or nil
+  local workspaceActive = workspace ~= nil
+    and workspace.active == true
+    and activeOutput ~= nil
+    and outputConnected(activeOutput)
+  local mirrorable = workspaceActive and activeOutput ~= selection.target
+
+  if mirrorable then
+    if processActive then
+      if stopRequested then
+        restartAfterStop = true
+        return
+      end
+      if currentSource == activeOutput and currentTarget == selection.target then
+        if frozenDesired then
+          setFrozenDesired(false, true)
+          phase = "live"
+          message = tr("service.live")
+          publish()
+        elseif phase ~= "live" and phase ~= "starting" then
+          phase = "live"
+          message = tr("service.live")
+          publish()
+        end
+      else
+        stopProcess(true)
+      end
+    else
+      startProcess(activeOutput, selection.target)
+    end
+    return
+  end
+
+  -- The selected workspace is inactive (or lives on the destination output).
+  -- Keep the mirror process alive and freeze its last frame if we already have
+  -- one; otherwise simply wait for the workspace to become active.
+  if processActive then
+    if stopRequested then
+      return
+    end
+    if not frozenDesired then
+      setFrozenDesired(true, true)
+    end
+    phase = if workspaceActive and activeOutput == selection.target then "waiting" else "frozen"
+    message = if workspaceActive and activeOutput == selection.target
+      then tr("service.target_is_source")
+      else tr("service.frozen")
+    publish()
+  else
+    phase = "waiting"
+    message = if workspaceActive and activeOutput == selection.target
+      then tr("service.target_is_source")
+      else tr("service.waiting")
+    publish()
+  end
+end
+
+local function onCompositorEvent(event, data)
+  if event == "reset" or event == "error" then
+    if event == "error" then
+      workspaces = {}
+      publish()
+    end
+    return
+  end
+  if event == "workspaces" and type(data) == "table" then
+    workspaces = data
+    reconcile()
+  end
+end
+
+noctalia.state.watch("workspace_mirror_request", function(request)
+  if type(request) ~= "table" then
+    return
+  end
+
+  if request.action == "start" then
+    if type(request.workspace) ~= "string" or type(request.target) ~= "string" then
+      return
+    end
+    if request.workspace == "" or request.target == "" then
+      return
+    end
+    selection.workspace = request.workspace
+    selection.target = request.target
+    enabled = true
+    notifiedError = false
+    saveSelection()
+    if processActive then
+      stopProcess(true)
+    else
+      reconcile()
+    end
+  elseif request.action == "stop" then
+    enabled = false
+    saveSelection()
+    if processActive then
+      stopProcess(false)
+    else
+      phase = "stopped"
+      message = tr("service.stopped")
+      setFrozenDesired(false, false)
+      cleanupRuntimeFiles(false)
+      publish()
+    end
+  end
+end)
+
+function onOutputsChanged()
+  refreshOutputs()
+  reconcile()
+end
+
+function onSuspend()
+  -- Keep the frame and process; themes/compositor may freeze output captures
+  -- while suspended and resume cleanly on wake.
+end
+
+function onResume()
+  refreshOutputs()
+  reconcile()
+end
+
+function onExit()
+  if RUN_FILE ~= nil then
+    noctalia.removeFile(RUN_FILE)
+  end
+  if CTL_FILE ~= nil then
+    noctalia.removeFile(CTL_FILE)
+  end
+end
+
+-- Start clean: a previous service instance's wrapper is gone with Noctalia's
+-- stream cleanup, so remove any stale marker before reading the saved rule.
+if RUN_FILE ~= nil then
+  noctalia.removeFile(RUN_FILE)
+end
+if CTL_FILE ~= nil then
+  noctalia.removeFile(CTL_FILE)
+end
+if ERROR_FILE ~= nil then
+  noctalia.removeFile(ERROR_FILE)
+end
+
+refreshOutputs()
+loadSelection()
+if enabled and (selection.workspace == nil or selection.target == nil) then
+  enabled = false
+end
+publish()
+
+if compositorAvailable then
+  noctalia.compositor.subscribe({ events = { "workspaces" } }, onCompositorEvent)
+end
+
+if not enabled then
+  phase = "stopped"
+  message = if not commandAvailable then tr("service.missing_wl_mirror")
+    elseif not compositorAvailable then tr("service.missing_compositor")
+    elseif DATA_DIR == nil or SCRIPT == nil then tr("service.data_unavailable")
+    else tr("service.stopped")
+  publish()
+end

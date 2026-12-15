@@ -1,0 +1,27 @@
+id = "martianingreen/workspace-mirror"
+name = "Workspace Mirror"
+version = "1.0.0"
+plugin_api = 54
+author = "MartianInGreen"
+license = "MIT"
+icon = "screen-share"
+description = "Mirror one Umbriel workspace to another display and freeze its last frame while the workspace is inactive."
+tags = ["umbriel", "workspace", "mirror", "bar", "panel", "service", "utility"]
+dependencies = ["umbriel", "wl-mirror", "bash"]
+
+[[widget]]
+id = "mirror"
+entry = "widget.luau"
+
+[[panel]]
+id = "controls"
+entry = "panel.luau"
+width = 440
+height = 430
+placement = "attached"
+position = "auto"
+open_near_click = true
+
+[[service]]
+id = "mirror-service"
+entry = "service.luau"

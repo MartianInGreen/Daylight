@@ -7,6 +7,7 @@ Noctalia plugins and tools.
 | Plugin | What it does |
 | --- | --- |
 | [`instabox`](instabox/) | Bar widget and panel: see, pause, resume, start, stop and create instabox sandboxes. |
+| [`workspace-mirror`](workspace-mirror/) | Mirror one Umbriel workspace to another display; freezes the last frame while the workspace is inactive. |
 | [`screenshot-ocr`](screenshot-ocr/) | Bar widget: select a screen region, OCR it with Mistral OCR 4.1, and copy the text to the clipboard. |
 | [`unicode-symbols`](unicode-symbols/) | Adds `/unicode` (search every named Unicode character by name, code point, or pasted character) and `/symb` (browse common math, arrow, currency, and other symbols by category) to the launcher. |
 
