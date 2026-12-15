@@ -17,6 +17,7 @@ local RUN_FILE = DATA_DIR and (DATA_DIR .. "/mirror.run") or nil
 local FROZEN_FILE = DATA_DIR and (DATA_DIR .. "/frozen") or nil
 local ERROR_FILE = DATA_DIR and (DATA_DIR .. "/mirror.stderr") or nil
 local CTL_FILE = DATA_DIR and (DATA_DIR .. "/mirror.ctl") or nil
+local ANIMATION_MARKER = DATA_DIR and (DATA_DIR .. "/animation-suppressed") or nil
 
 local commandAvailable = noctalia.commandExists("wl-mirror") and noctalia.commandExists("bash")
 local compositorAvailable = noctalia.compositor.name() == "umbriel"
@@ -38,6 +39,7 @@ local unfreezeGeneration = 0
 local phase = "stopped"
 local message = ""
 local notifiedError = false
+local animationSuppressed = false
 local reconcile
 
 local function tr(key, values)
@@ -87,6 +89,43 @@ local function refreshOutputs()
     return left.name < right.name
   end)
   outputs = nextOutputs
+end
+
+local function animationSuppressionEnabled()
+  return noctalia.getConfig("disable_switch_animation") ~= false
+end
+
+local function runUmbrielConfig(args)
+  local started = noctalia.runAsync({ "umbriel", "config", unpack(args) }, function(result)
+    if result.exitCode ~= 0 then
+      noctalia.log("workspace-mirror: umbriel config " .. tostring(args[1]) .. " failed: " .. tostring(result.stderr or ""))
+    end
+  end, 2000)
+  if not started then
+    noctalia.log("workspace-mirror: could not start umbriel config")
+  end
+end
+
+local function setAnimationSuppressed(value)
+  if not animationSuppressionEnabled() then
+    value = false
+  end
+  if value == animationSuppressed then
+    return
+  end
+  animationSuppressed = value
+  if ANIMATION_MARKER ~= nil then
+    if value then
+      noctalia.writeFile(ANIMATION_MARKER, "1\n")
+    else
+      noctalia.removeFile(ANIMATION_MARKER)
+    end
+  end
+  if value then
+    runUmbrielConfig({ "set", "animation.workspaces.enabled", "false" })
+  else
+    runUmbrielConfig({ "unset", "animation.workspaces.enabled" })
+  end
 end
 
 local function publish()
@@ -463,6 +502,7 @@ reconcile = function()
   if not enabled then
     cancelUnfreeze()
     manualPaused = false
+    setAnimationSuppressed(false)
     if processActive then
       stopProcess(false)
       return
@@ -664,6 +704,7 @@ noctalia.state.watch("workspace_mirror_request", function(request)
     manualPaused = false
     cancelUnfreeze()
     notifiedError = false
+    setAnimationSuppressed(true)
     saveSelection()
     if processActive then
       stopProcess(true)
@@ -674,6 +715,7 @@ noctalia.state.watch("workspace_mirror_request", function(request)
     enabled = false
     manualPaused = false
     cancelUnfreeze()
+    setAnimationSuppressed(false)
     saveSelection()
     if processActive then
       stopProcess(false)
@@ -712,6 +754,7 @@ function onResume()
 end
 
 function onExit()
+  setAnimationSuppressed(false)
   if RUN_FILE ~= nil then
     noctalia.removeFile(RUN_FILE)
   end
@@ -734,8 +777,15 @@ end
 
 refreshOutputs()
 loadSelection()
+if ANIMATION_MARKER ~= nil and noctalia.readFile(ANIMATION_MARKER) ~= nil then
+  runUmbrielConfig({ "unset", "animation.workspaces.enabled" })
+  noctalia.removeFile(ANIMATION_MARKER)
+end
 if enabled and (selection.workspace == nil or selection.target == nil) then
   enabled = false
+end
+if enabled then
+  setAnimationSuppressed(true)
 end
 publish()
 

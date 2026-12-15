@@ -1,5 +1,7 @@
 {
   "title": "Workspace Mirror",
+  "settings.disable_switch_animation.label": "Disable workspace switch animation while mirroring",
+  "settings.disable_switch_animation.description": "Temporarily turns off Umbriel's workspace switch animation while the mirror rule is enabled, so no transition can appear in the frozen frame. Restored when mirroring stops.",
   "settings.unfreeze_delay_ms.label": "Resume delay after switching back (ms)",
   "settings.unfreeze_delay_ms.description": "Keep the last frozen frame on screen for this long after the selected workspace becomes active again, so its switch animation can finish before live mirroring resumes.",
   "widget.tooltip_live": "Mirroring {workspace} to {target}",

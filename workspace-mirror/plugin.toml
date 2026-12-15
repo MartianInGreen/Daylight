@@ -10,6 +10,13 @@ tags = ["umbriel", "workspace", "mirror", "bar", "panel", "service", "utility"]
 dependencies = ["umbriel", "wl-mirror", "bash"]
 
 [[setting]]
+key = "disable_switch_animation"
+type = "bool"
+label_key = "settings.disable_switch_animation.label"
+description_key = "settings.disable_switch_animation.description"
+default = true
+
+[[setting]]
 key = "unfreeze_delay_ms"
 type = "int"
 label_key = "settings.unfreeze_delay_ms.label"

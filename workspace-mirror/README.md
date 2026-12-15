@@ -18,10 +18,14 @@ the workspace to another output restarts the capture on that output.
   `Noctalia Workspace Mirror` (app id `at.yrlf.wl_mirror`).
 - While the selected workspace is active on its output, the destination shows
   it live.
+- While the rule is enabled, the service temporarily sets Umbriel's runtime
+  override `animation.workspaces.enabled = false` (configurable with
+  `disable_switch_animation`, default on) so no workspace switch transition can
+  ever reach the mirror or its frozen frame. The override is removed when the
+  rule stops or the plugin unloads.
 - When the workspace becomes inactive, `--freeze` is written straight into
-  `wl-mirror`'s stdin FIFO so it freezes the previous stable frame before the
-  workspace switch animation starts; the mirror window stays on the destination
-  showing that frame.
+  `wl-mirror`'s stdin FIFO so it holds the previous stable frame; the mirror
+  window stays on the destination showing that frame.
 - When the workspace becomes active again, the mirror stays frozen for
   `unfreeze_delay_ms` (500 ms by default) while the switch animation finishes,
   then `--unfreeze` resumes live capture without showing the animation.
