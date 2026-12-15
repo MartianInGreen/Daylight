@@ -22,7 +22,11 @@ the workspace to another output restarts the capture on that output.
   `wl-mirror`'s stdin FIFO so it freezes the previous stable frame before the
   workspace switch animation starts; the mirror window stays on the destination
   showing that frame.
-- When the workspace becomes active again, `--unfreeze` resumes capture.
+- When the workspace becomes active again, the mirror stays frozen for
+  `unfreeze_delay_ms` (500 ms by default) while the switch animation finishes,
+  then `--unfreeze` resumes live capture without showing the animation.
+- The panel **Pause / Resume** button — or middle-clicking the bar widget —
+  manually holds the current frame while keeping the rule enabled.
 - If the workspace moves to a different output, the old frame is kept briefly
   and the capture restarts against the new source output.
 - **Stop mirroring** closes the mirror window and clears the active rule. The
@@ -74,6 +78,7 @@ noctalia msg panel-toggle martianingreen/workspace-mirror:controls
   and starts/stops/freezes the single mirror process.
 - `scripts/mirror.sh` — runs `wl-mirror -S` with a FIFO on stdin and waits for
   the service to remove the run marker.
-- `panel.luau` — workspace and destination selectors plus live phase status.
+- `panel.luau` — workspace and destination selectors, pause/resume control, and
+  live phase status.
 - `widget.luau` — bar glyph, color, and tooltip reflecting live/frozen/waiting
   state.

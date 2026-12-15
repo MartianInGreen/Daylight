@@ -137,6 +137,16 @@ local function phaseDetails()
       }),
       "secondary",
       "player-pause"
+  elseif phase == "paused" then
+    return tr("panel.status.paused_title"),
+      tr("panel.status.paused_message"),
+      "tertiary",
+      "player-pause"
+  elseif phase == "settling" then
+    return tr("panel.status.settling_title"),
+      tr("panel.status.settling_message"),
+      "on_surface_variant",
+      "loader-2"
   elseif phase == "waiting" then
     return tr("panel.status.waiting_title"),
       state.message ~= nil and state.message ~= "" and state.message or tr("panel.status.waiting_message"),
@@ -310,17 +320,45 @@ render = function()
     }))
   end
 
-  table.insert(
-    children,
-    ui.button({
-      text = actionText,
-      glyph = actionGlyph,
-      variant = actionVariant,
-      controlSize = "lg",
-      enabled = canToggle,
-      onClick = "onToggleMirroring",
-    })
-  )
+  if active then
+    local paused = state.paused == true
+    local canPause = not busy and state.process_active == true
+    table.insert(
+      children,
+      ui.row({ gap = 8, align = "center" }, {
+        ui.button({
+          text = if paused then tr("panel.resume") else tr("panel.pause"),
+          glyph = if paused then "player-play" else "player-pause",
+          variant = "outline",
+          controlSize = "lg",
+          flexGrow = 1,
+          enabled = canPause,
+          onClick = "onTogglePause",
+        }),
+        ui.button({
+          text = actionText,
+          glyph = actionGlyph,
+          variant = actionVariant,
+          controlSize = "lg",
+          flexGrow = 1,
+          enabled = canToggle,
+          onClick = "onToggleMirroring",
+        }),
+      })
+    )
+  else
+    table.insert(
+      children,
+      ui.button({
+        text = actionText,
+        glyph = actionGlyph,
+        variant = actionVariant,
+        controlSize = "lg",
+        enabled = canToggle,
+        onClick = "onToggleMirroring",
+      })
+    )
+  end
 
   panel.render(ui.column({ flexGrow = 1, gap = 14 }, children))
 end
@@ -384,6 +422,17 @@ function onDestinationChanged(index, _text)
   end
   selectedTarget = selected.name
   render()
+end
+
+function onTogglePause()
+  if state.enabled ~= true or state.process_active ~= true then
+    return
+  end
+  requestSerial += 1
+  noctalia.state.set("workspace_mirror_request", {
+    action = "toggle-pause",
+    serial = requestSerial,
+  })
 end
 
 function onToggleMirroring()

@@ -40,6 +40,14 @@ local function render()
       workspace = workspaceLabel(state.selection and state.selection.workspace),
       target = state.selection and state.selection.target or "?",
     }))
+  elseif phase == "paused" then
+    barWidget.setGlyph("player-pause")
+    barWidget.setGlyphColor("tertiary")
+    barWidget.setTooltip(tr("widget.tooltip_paused"))
+  elseif phase == "settling" then
+    barWidget.setGlyph("loader-2")
+    barWidget.setGlyphColor("on_surface_variant")
+    barWidget.setTooltip(tr("widget.tooltip_settling"))
   elseif phase == "waiting" then
     barWidget.setGlyph("screen-share")
     barWidget.setGlyphColor("on_surface_variant")
@@ -82,6 +90,13 @@ end
 
 function onClick()
   noctalia.togglePanel(PANEL_ID)
+end
+
+function onMiddleClick()
+  if state.enabled ~= true or state.process_active ~= true then
+    return
+  end
+  noctalia.state.set("workspace_mirror_request", { action = "toggle-pause" })
 end
 
 noctalia.setUpdateInterval(1000)

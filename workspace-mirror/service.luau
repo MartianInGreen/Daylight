@@ -32,6 +32,8 @@ local stopRequested = false
 local restartAfterStop = false
 local frozenDesired = false
 local processReady = false
+local manualPaused = false
+local unfreezeAt = nil
 local phase = "stopped"
 local message = ""
 local notifiedError = false
@@ -101,6 +103,8 @@ local function publish()
     workspaces = workspaces,
     outputs = outputs,
     source_output = currentSource,
+    paused = manualPaused,
+    process_active = processActive,
   })
 end
 
@@ -114,6 +118,7 @@ local function saveSelection()
       workspace = selection.workspace,
       target = selection.target,
       enabled = enabled,
+      paused = manualPaused,
     })
   )
 end
@@ -137,6 +142,7 @@ local function loadSelection()
     selection.target = decoded.target
   end
   enabled = decoded.enabled == true
+  manualPaused = enabled and decoded.paused == true
 end
 
 local function writeFrozenMarker(value)
@@ -174,6 +180,14 @@ local function setFrozenDesired(value, immediate)
   if immediate and processActive and processReady then
     sendControl(if value then "--freeze" else "--unfreeze")
   end
+end
+
+local function unfreezeDelayMs()
+  local value = tonumber(noctalia.getConfig("unfreeze_delay_ms"))
+  if value == nil then
+    return 500
+  end
+  return math.clamp(math.floor(value), 0, 3000)
 end
 
 local function cleanupRuntimeFiles(keepFrozen)
@@ -216,17 +230,25 @@ local function handleStreamLine(raw)
   if line == "started" then
     processReady = true
     if processActive and enabled and not stopRequested then
-      if frozenDesired then
+      if manualPaused and not frozenDesired then
+        setFrozenDesired(true, true)
+      elseif frozenDesired then
         sendControl("--freeze")
       end
-      phase = if frozenDesired then "frozen" else "live"
-      message = if frozenDesired then tr("service.frozen") else tr("service.live")
+      if manualPaused then
+        phase = "paused"
+        message = tr("service.paused")
+      else
+        phase = if frozenDesired then "frozen" else "live"
+        message = if frozenDesired then tr("service.frozen") else tr("service.live")
+      end
       notifiedError = false
       publish()
     end
   elseif line == "stopped" then
     processActive = false
     processReady = false
+    unfreezeAt = nil
     currentSource = nil
     currentTarget = nil
     stopRequested = false
@@ -243,6 +265,7 @@ local function handleStreamLine(raw)
   elseif string.match(line, "^failed:") ~= nil then
     processActive = false
     processReady = false
+    unfreezeAt = nil
     currentSource = nil
     currentTarget = nil
     stopRequested = false
@@ -260,6 +283,7 @@ local function handleStreamLine(raw)
     local wasStopping = stopRequested
     processActive = false
     processReady = false
+    unfreezeAt = nil
     currentSource = nil
     currentTarget = nil
     stopRequested = false
@@ -380,6 +404,8 @@ reconcile = function()
   refreshOutputs()
 
   if not enabled then
+    unfreezeAt = nil
+    manualPaused = false
     if processActive then
       stopProcess(false)
       return
@@ -412,6 +438,7 @@ reconcile = function()
   end
 
   if selection.workspace == nil or selection.target == nil then
+    unfreezeAt = nil
     phase = "waiting"
     message = tr("service.waiting")
     publish()
@@ -420,6 +447,7 @@ reconcile = function()
 
   local targetConnected = outputConnected(selection.target)
   if not targetConnected then
+    unfreezeAt = nil
     if processActive then
       stopProcess(false)
     else
@@ -445,20 +473,47 @@ reconcile = function()
         return
       end
       if currentSource == activeOutput and currentTarget == selection.target then
-        if frozenDesired then
-          setFrozenDesired(false, true)
-          phase = "live"
-          message = tr("service.live")
+        if manualPaused then
+          unfreezeAt = nil
+          if not frozenDesired then
+            setFrozenDesired(true, true)
+          end
+          phase = "paused"
+          message = tr("service.paused")
           publish()
-        elseif phase ~= "live" and phase ~= "starting" then
-          phase = "live"
-          message = tr("service.live")
-          publish()
+        elseif frozenDesired then
+          if unfreezeAt == nil then
+            local delay = unfreezeDelayMs()
+            if delay <= 0 then
+              setFrozenDesired(false, true)
+              phase = "live"
+              message = tr("service.live")
+              publish()
+            else
+              unfreezeAt = noctalia.nowMs() + delay
+              phase = "settling"
+              message = tr("service.settling")
+              publish()
+            end
+          elseif phase ~= "settling" then
+            phase = "settling"
+            message = tr("service.settling")
+            publish()
+          end
+        else
+          unfreezeAt = nil
+          if phase ~= "live" and phase ~= "starting" then
+            phase = "live"
+            message = tr("service.live")
+            publish()
+          end
         end
       else
+        unfreezeAt = nil
         stopProcess(true)
       end
     else
+      unfreezeAt = nil
       startProcess(activeOutput, selection.target)
     end
     return
@@ -467,18 +522,28 @@ reconcile = function()
   -- The selected workspace is inactive (or lives on the destination output).
   -- Keep the mirror process alive and freeze its last frame if we already have
   -- one; otherwise simply wait for the workspace to become active.
+  unfreezeAt = nil
   if processActive then
     if stopRequested then
       return
     end
-    if not frozenDesired then
-      setFrozenDesired(true, true)
+    if manualPaused then
+      if not frozenDesired then
+        setFrozenDesired(true, true)
+      end
+      phase = "paused"
+      message = tr("service.paused")
+      publish()
+    else
+      if not frozenDesired then
+        setFrozenDesired(true, true)
+      end
+      phase = if workspaceActive and activeOutput == selection.target then "waiting" else "frozen"
+      message = if workspaceActive and activeOutput == selection.target
+        then tr("service.target_is_source")
+        else tr("service.frozen")
+      publish()
     end
-    phase = if workspaceActive and activeOutput == selection.target then "waiting" else "frozen"
-    message = if workspaceActive and activeOutput == selection.target
-      then tr("service.target_is_source")
-      else tr("service.frozen")
-    publish()
   else
     phase = "waiting"
     message = if workspaceActive and activeOutput == selection.target
@@ -517,6 +582,8 @@ noctalia.state.watch("workspace_mirror_request", function(request)
     selection.workspace = request.workspace
     selection.target = request.target
     enabled = true
+    manualPaused = false
+    unfreezeAt = nil
     notifiedError = false
     saveSelection()
     if processActive then
@@ -526,6 +593,8 @@ noctalia.state.watch("workspace_mirror_request", function(request)
     end
   elseif request.action == "stop" then
     enabled = false
+    manualPaused = false
+    unfreezeAt = nil
     saveSelection()
     if processActive then
       stopProcess(false)
@@ -536,8 +605,64 @@ noctalia.state.watch("workspace_mirror_request", function(request)
       cleanupRuntimeFiles(false)
       publish()
     end
+  elseif request.action == "toggle-pause" then
+    if not enabled then
+      return
+    end
+    manualPaused = not manualPaused
+    unfreezeAt = nil
+    saveSelection()
+    if manualPaused then
+      if processActive then
+        if not frozenDesired then
+          setFrozenDesired(true, true)
+        end
+        phase = "paused"
+        message = tr("service.paused")
+        publish()
+      end
+    else
+      if processActive and frozenDesired then
+        local workspace = findWorkspace(selection.workspace)
+        local activeOutput = workspace ~= nil and workspace.output or nil
+        if workspace ~= nil
+          and workspace.active == true
+          and activeOutput ~= selection.target
+          and currentSource == activeOutput
+          and currentTarget == selection.target
+        then
+          setFrozenDesired(false, true)
+        end
+      end
+      reconcile()
+    end
   end
 end)
+
+function update()
+  if unfreezeAt ~= nil and noctalia.nowMs() >= unfreezeAt then
+    unfreezeAt = nil
+    if enabled and processActive and not manualPaused and not stopRequested then
+      local workspace = findWorkspace(selection.workspace)
+      local activeOutput = workspace ~= nil and workspace.output or nil
+      if workspace ~= nil
+        and workspace.active == true
+        and activeOutput ~= selection.target
+        and currentSource == activeOutput
+        and currentTarget == selection.target
+      then
+        setFrozenDesired(false, true)
+        phase = "live"
+        message = tr("service.live")
+        publish()
+      else
+        reconcile()
+      end
+    end
+  end
+end
+
+noctalia.setUpdateInterval(50)
 
 function onOutputsChanged()
   refreshOutputs()

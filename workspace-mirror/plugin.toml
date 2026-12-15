@@ -9,6 +9,15 @@ description = "Mirror one Umbriel workspace to another display and freeze its la
 tags = ["umbriel", "workspace", "mirror", "bar", "panel", "service", "utility"]
 dependencies = ["umbriel", "wl-mirror", "bash"]
 
+[[setting]]
+key = "unfreeze_delay_ms"
+type = "int"
+label_key = "settings.unfreeze_delay_ms.label"
+description_key = "settings.unfreeze_delay_ms.description"
+default = 500
+min = 0
+max = 3000
+
 [[widget]]
 id = "mirror"
 entry = "widget.luau"
