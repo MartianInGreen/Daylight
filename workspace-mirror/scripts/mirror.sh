@@ -19,8 +19,13 @@ TITLE="Noctalia Workspace Mirror"
 RUN="$DATA/mirror.run"
 ERR="$DATA/mirror.stderr"
 CTL="$DATA/mirror.ctl"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
+SNAP_PID=""
 cleanup() {
+  if [ -n "$SNAP_PID" ]; then
+    kill -TERM "$SNAP_PID" 2>/dev/null || true
+  fi
   rm -f "$CTL"
 }
 
@@ -45,6 +50,9 @@ wl-mirror -S \
 PID=$!
 
 trap 'kill -TERM "$PID" 2>/dev/null || true; cleanup' HUP INT TERM EXIT
+
+python3 -u "$SCRIPT_DIR/snapshot.py" "$SRC" "$DATA" >/dev/null 2>>"$ERR" &
+SNAP_PID=$!
 
 sleep 0.15
 if ! kill -0 "$PID" 2>/dev/null; then
@@ -71,4 +79,8 @@ while kill -0 "$PID" 2>/dev/null && [ "$ATTEMPT" -lt 40 ]; do
 done
 kill -KILL "$PID" 2>/dev/null || true
 wait "$PID" 2>/dev/null || true
+if [ -n "$SNAP_PID" ]; then
+  kill -TERM "$SNAP_PID" 2>/dev/null || true
+  wait "$SNAP_PID" 2>/dev/null || true
+fi
 printf 'stopped\n'

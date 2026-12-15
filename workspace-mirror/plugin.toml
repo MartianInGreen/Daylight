@@ -46,3 +46,12 @@ open_near_click = true
 [[service]]
 id = "mirror-service"
 entry = "service.luau"
+
+[[layer]]
+id = "freeze"
+entry = "layer.luau"
+layer = "overlay"
+anchors = ["top", "bottom", "left", "right"]
+exclusive_zone = -1
+keyboard = "none"
+click_through = true

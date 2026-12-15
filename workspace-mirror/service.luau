@@ -18,6 +18,8 @@ local FROZEN_FILE = DATA_DIR and (DATA_DIR .. "/frozen") or nil
 local ERROR_FILE = DATA_DIR and (DATA_DIR .. "/mirror.stderr") or nil
 local CTL_FILE = DATA_DIR and (DATA_DIR .. "/mirror.ctl") or nil
 local ANIMATION_MARKER = DATA_DIR and (DATA_DIR .. "/animation-suppressed") or nil
+local CAPTURE_FLAG = DATA_DIR and (DATA_DIR .. "/capture.enabled") or nil
+local SNAPSHOT_PATH_FILE = DATA_DIR and (DATA_DIR .. "/snapshot.path") or nil
 
 local commandAvailable = noctalia.commandExists("wl-mirror") and noctalia.commandExists("bash")
 local compositorAvailable = noctalia.compositor.name() == "umbriel"
@@ -40,6 +42,12 @@ local phase = "stopped"
 local message = ""
 local notifiedError = false
 local animationSuppressed = false
+local captureFlagOn = false
+local layerShown = false
+local layerOutput = nil
+local overlayWidth = 0
+local overlayHeight = 0
+local overlayVisible = false
 local reconcile
 
 local function tr(key, values)
@@ -128,6 +136,91 @@ local function setAnimationSuppressed(value)
   end
 end
 
+local function latestSnapshotPath()
+  if SNAPSHOT_PATH_FILE == nil then
+    return ""
+  end
+  local raw = noctalia.readFile(SNAPSHOT_PATH_FILE)
+  if raw == nil then
+    return ""
+  end
+  local path = noctalia.string.trim(raw)
+  if path == "" or not noctalia.fileExists(path) then
+    return ""
+  end
+  return path
+end
+
+local function setCaptureEnabled(value)
+  if CAPTURE_FLAG == nil then
+    return
+  end
+  if value then
+    noctalia.writeFile(CAPTURE_FLAG, "1\n")
+    captureFlagOn = true
+  else
+    noctalia.removeFile(CAPTURE_FLAG)
+    captureFlagOn = false
+  end
+end
+
+local function publishOverlay(visible)
+  local path = if visible then latestSnapshotPath() else ""
+  local actual = visible == true and path ~= ""
+  overlayVisible = actual
+  noctalia.state.set("workspace_mirror_freeze", {
+    visible = actual,
+    path = path,
+    width = overlayWidth,
+    height = overlayHeight,
+    token = noctalia.nowMs(),
+  })
+end
+
+local function configureLayer(target)
+  noctalia.layer.configure("freeze", {
+    output = target,
+    layer = "overlay",
+    anchors = { "top", "bottom", "left", "right" },
+    margins = { top = 0, right = 0, bottom = 0, left = 0 },
+    exclusiveZone = -1,
+    keyboard = "none",
+    clickThrough = true,
+  })
+  layerOutput = target
+  if not layerShown then
+    noctalia.layer.show("freeze")
+    layerShown = true
+  end
+  publishOverlay(false)
+  noctalia.runAsync({ "umbriel", "outputs", "--json" }, function(result)
+    if result.exitCode ~= 0 then
+      return
+    end
+    local decoded = noctalia.json.decode(result.stdout)
+    if type(decoded) ~= "table" then
+      return
+    end
+    for _, output in ipairs(decoded) do
+      if output.name == target and type(output.logical_size) == "table" then
+        overlayWidth = tonumber(output.logical_size.width) or 0
+        overlayHeight = tonumber(output.logical_size.height) or 0
+        publishOverlay(overlayVisible)
+        return
+      end
+    end
+  end, 2000)
+end
+
+local function hideLayer()
+  publishOverlay(false)
+  if layerShown then
+    noctalia.layer.hide("freeze")
+    layerShown = false
+    layerOutput = nil
+  end
+end
+
 local function publish()
   noctalia.state.set("workspace_mirror_state", {
     available = commandAvailable and compositorAvailable and DATA_DIR ~= nil and SCRIPT ~= nil,
@@ -146,6 +239,20 @@ local function publish()
     paused = manualPaused,
     process_active = processActive,
   })
+  local shouldCapture = enabled
+    and processActive
+    and processReady
+    and not manualPaused
+    and not frozenDesired
+    and phase == "live"
+  if CAPTURE_FLAG ~= nil and shouldCapture ~= captureFlagOn then
+    captureFlagOn = shouldCapture
+    if shouldCapture then
+      noctalia.writeFile(CAPTURE_FLAG, "1\n")
+    else
+      noctalia.removeFile(CAPTURE_FLAG)
+    end
+  end
 end
 
 local function saveSelection()
@@ -238,6 +345,7 @@ end
 local function unfreezeNow()
   cancelUnfreeze()
   setFrozenDesired(false, true)
+  publishOverlay(false)
   phase = "live"
   message = tr("service.live")
   publish()
@@ -274,6 +382,7 @@ local function scheduleUnfreeze(delay)
       and currentTarget == selection.target
     then
       setFrozenDesired(false, true)
+      publishOverlay(false)
       phase = "live"
       message = tr("service.live")
       publish()
@@ -332,9 +441,11 @@ local function handleStreamLine(raw)
         sendControl("--freeze")
       end
       if manualPaused then
+        publishOverlay(false)
         phase = "paused"
         message = tr("service.paused")
       else
+        publishOverlay(frozenDesired)
         phase = if frozenDesired then "frozen" else "live"
         message = if frozenDesired then tr("service.frozen") else tr("service.live")
       end
@@ -436,7 +547,11 @@ local function startProcess(source, target)
   if ERROR_FILE ~= nil then
     noctalia.writeFile(ERROR_FILE, "")
   end
+  if SNAPSHOT_PATH_FILE ~= nil then
+    noctalia.removeFile(SNAPSHOT_PATH_FILE)
+  end
   setFrozenDesired(false, false)
+  configureLayer(target)
 
   currentSource = source
   currentTarget = target
@@ -503,6 +618,8 @@ reconcile = function()
     cancelUnfreeze()
     manualPaused = false
     setAnimationSuppressed(false)
+    setCaptureEnabled(false)
+    hideLayer()
     if processActive then
       stopProcess(false)
       return
@@ -545,6 +662,7 @@ reconcile = function()
   local targetConnected = outputConnected(selection.target)
   if not targetConnected then
     cancelUnfreeze()
+    publishOverlay(false)
     if processActive then
       stopProcess(false)
     else
@@ -572,6 +690,7 @@ reconcile = function()
       if currentSource == activeOutput and currentTarget == selection.target then
         if manualPaused then
           cancelUnfreeze()
+          publishOverlay(false)
           if not frozenDesired then
             setFrozenDesired(true, true)
           end
@@ -579,6 +698,7 @@ reconcile = function()
           message = tr("service.paused")
           publish()
         elseif frozenDesired then
+          publishOverlay(true)
           if not settling then
             scheduleUnfreeze(unfreezeDelayMs())
           elseif phase ~= "settling" then
@@ -588,6 +708,7 @@ reconcile = function()
           end
         else
           cancelUnfreeze()
+          publishOverlay(false)
           if phase ~= "live" and phase ~= "starting" then
             phase = "live"
             message = tr("service.live")
@@ -614,6 +735,7 @@ reconcile = function()
       return
     end
     if manualPaused then
+      publishOverlay(false)
       if not frozenDesired then
         setFrozenDesired(true, true)
       end
@@ -624,6 +746,7 @@ reconcile = function()
       if not frozenDesired then
         setFrozenDesired(true, true)
       end
+      publishOverlay(true)
       phase = if workspaceActive and activeOutput == selection.target then "waiting" else "frozen"
       message = if workspaceActive and activeOutput == selection.target
         then tr("service.target_is_source")
@@ -661,6 +784,7 @@ local function togglePause()
   cancelUnfreeze()
   saveSelection()
   if manualPaused then
+    publishOverlay(false)
     if processActive then
       if not frozenDesired then
         setFrozenDesired(true, true)
@@ -680,6 +804,7 @@ local function togglePause()
         and currentTarget == selection.target
       then
         setFrozenDesired(false, true)
+        publishOverlay(false)
       end
     end
     reconcile()
@@ -754,6 +879,8 @@ function onResume()
 end
 
 function onExit()
+  setCaptureEnabled(false)
+  hideLayer()
   setAnimationSuppressed(false)
   if RUN_FILE ~= nil then
     noctalia.removeFile(RUN_FILE)
@@ -775,6 +902,12 @@ if ERROR_FILE ~= nil then
   noctalia.removeFile(ERROR_FILE)
 end
 
+if CAPTURE_FLAG ~= nil then
+  noctalia.removeFile(CAPTURE_FLAG)
+end
+if SNAPSHOT_PATH_FILE ~= nil then
+  noctalia.removeFile(SNAPSHOT_PATH_FILE)
+end
 refreshOutputs()
 loadSelection()
 if ANIMATION_MARKER ~= nil and noctalia.readFile(ANIMATION_MARKER) ~= nil then
