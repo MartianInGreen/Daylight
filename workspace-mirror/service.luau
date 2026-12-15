@@ -19,7 +19,8 @@ local ERROR_FILE = DATA_DIR and (DATA_DIR .. "/mirror.stderr") or nil
 local CTL_FILE = DATA_DIR and (DATA_DIR .. "/mirror.ctl") or nil
 local ANIMATION_MARKER = DATA_DIR and (DATA_DIR .. "/animation-suppressed") or nil
 local CAPTURE_FLAG = DATA_DIR and (DATA_DIR .. "/capture.enabled") or nil
-local SNAPSHOT_PATH_FILE = DATA_DIR and (DATA_DIR .. "/snapshot.path") or nil
+local SNAPSHOT_DIR = "/tmp/noctalia-workspace-mirror"
+local SNAPSHOT_PATH_FILE = SNAPSHOT_DIR .. "/snapshot.path"
 
 local commandAvailable = noctalia.commandExists("wl-mirror") and noctalia.commandExists("bash")
 local compositorAvailable = noctalia.compositor.name() == "umbriel"
@@ -571,6 +572,8 @@ local function startProcess(source, target)
     .. shellQuote(target)
     .. " "
     .. shellQuote(DATA_DIR)
+    .. " "
+    .. shellQuote(SNAPSHOT_DIR)
   local accepted = noctalia.runStream(command, handleStreamLine)
   if not accepted then
     processActive = false

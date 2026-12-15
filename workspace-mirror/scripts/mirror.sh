@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs one wl-mirror instance for the Workspace Mirror Noctalia plugin.
 #
-# Usage: mirror.sh <source-output> <target-output> <data-dir>
+# Usage: mirror.sh <source-output> <target-output> <data-dir> [snapshot-dir]
 #
 # wl-mirror is started in stream mode (-S) with stdin connected to a FIFO owned
 # by this script. The service writes --freeze / --unfreeze straight into that
@@ -14,6 +14,8 @@ set -u
 SRC="${1:?source output required}"
 DST="${2:?target output required}"
 DATA="${3:?data directory required}"
+SNAP_DIR="${4:-/tmp/noctalia-workspace-mirror}"
+mkdir -p "$SNAP_DIR"
 TITLE="Noctalia Workspace Mirror"
 
 RUN="$DATA/mirror.run"
@@ -51,7 +53,7 @@ PID=$!
 
 trap 'kill -TERM "$PID" 2>/dev/null || true; cleanup' HUP INT TERM EXIT
 
-python3 -u "$SCRIPT_DIR/snapshot.py" "$SRC" "$DATA" >/dev/null 2>>"$ERR" &
+python3 -u "$SCRIPT_DIR/snapshot.py" "$SRC" "$SNAP_DIR" >/dev/null 2>>"$ERR" &
 SNAP_PID=$!
 
 sleep 0.15
