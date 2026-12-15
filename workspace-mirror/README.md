@@ -25,8 +25,9 @@ the workspace to another output restarts the capture on that output.
 - When the workspace becomes active again, the mirror stays frozen for
   `unfreeze_delay_ms` (500 ms by default) while the switch animation finishes,
   then `--unfreeze` resumes live capture without showing the animation.
-- The panel **Pause / Resume** button — or middle-clicking the bar widget —
-  manually holds the current frame while keeping the rule enabled.
+- The panel **Pause / Resume** button — or middle-clicking the bar widget
+  (bound via `[widget.actions]` in `plugin.toml`) — manually holds the current
+  frame while keeping the rule enabled.
 - If the workspace moves to a different output, the old frame is kept briefly
   and the capture restarts against the new source output.
 - **Stop mirroring** closes the mirror window and clears the active rule. The

@@ -1,11 +1,15 @@
 --!nonstrict
--- Bar widget: click to open the workspace mirror controls panel.
+-- Bar widget: click to open the workspace mirror controls panel. While a
+-- mirror is running, a separate pause/resume button appears to the right of the
+-- main icon.
 
 local PANEL_ID = "martianingreen/workspace-mirror:controls"
 
 local state = noctalia.state.get("workspace_mirror_state") or {
   phase = "stopped",
   enabled = false,
+  process_active = false,
+  paused = false,
 }
 
 local function tr(key, values)
@@ -22,55 +26,64 @@ local function workspaceLabel(id)
   return id or "?"
 end
 
-local function render()
+local function phaseDisplay()
   local phase = state.phase or "stopped"
 
-  barWidget.setText("")
   if phase == "live" then
-    barWidget.setGlyph("screen-share")
-    barWidget.setGlyphColor("primary")
-    barWidget.setTooltip(tr("widget.tooltip_live", {
+    return "screen-share", "primary", tr("widget.tooltip_live", {
       workspace = workspaceLabel(state.selection and state.selection.workspace),
       target = state.selection and state.selection.target or "?",
-    }))
+    })
   elseif phase == "frozen" then
-    barWidget.setGlyph("player-pause")
-    barWidget.setGlyphColor("secondary")
-    barWidget.setTooltip(tr("widget.tooltip_frozen", {
+    return "player-pause", "secondary", tr("widget.tooltip_frozen", {
       workspace = workspaceLabel(state.selection and state.selection.workspace),
       target = state.selection and state.selection.target or "?",
-    }))
+    })
   elseif phase == "paused" then
-    barWidget.setGlyph("player-pause")
-    barWidget.setGlyphColor("tertiary")
-    barWidget.setTooltip(tr("widget.tooltip_paused"))
+    return "player-pause", "tertiary", tr("widget.tooltip_paused")
   elseif phase == "settling" then
-    barWidget.setGlyph("loader-2")
-    barWidget.setGlyphColor("on_surface_variant")
-    barWidget.setTooltip(tr("widget.tooltip_settling"))
+    return "loader-2", "on_surface_variant", tr("widget.tooltip_settling")
   elseif phase == "waiting" then
-    barWidget.setGlyph("screen-share")
-    barWidget.setGlyphColor("on_surface_variant")
-    barWidget.setTooltip(tr("widget.tooltip_waiting"))
+    return "screen-share", "on_surface_variant", tr("widget.tooltip_waiting")
   elseif phase == "starting" then
-    barWidget.setGlyph("loader-2")
-    barWidget.setGlyphColor("on_surface_variant")
-    barWidget.setTooltip(tr("widget.tooltip_starting"))
+    return "loader-2", "on_surface_variant", tr("widget.tooltip_starting")
   elseif phase == "stopping" then
-    barWidget.setGlyph("loader-2")
-    barWidget.setGlyphColor("on_surface_variant")
-    barWidget.setTooltip(tr("widget.tooltip_stopping"))
+    return "loader-2", "on_surface_variant", tr("widget.tooltip_stopping")
   elseif phase == "error" then
-    barWidget.setGlyph("screen-share-off")
-    barWidget.setGlyphColor("error")
-    barWidget.setTooltip(
+    return "screen-share-off", "error",
       state.message ~= nil and state.message ~= "" and state.message or tr("widget.tooltip_error")
-    )
-  else
-    barWidget.setGlyph("screen-share")
-    barWidget.setGlyphColor("on_surface")
-    barWidget.setTooltip(tr("widget.tooltip_stopped"))
   end
+  return "screen-share", "on_surface", tr("widget.tooltip_stopped")
+end
+
+function onPauseClick()
+  if state.enabled ~= true or state.process_active ~= true then
+    return
+  end
+  noctalia.state.set("workspace_mirror_request", { action = "toggle-pause" })
+  return true
+end
+
+local function render()
+  local glyphName, glyphColor, tooltip = phaseDisplay()
+  local children = {
+    ui.glyph({ name = glyphName, color = glyphColor }),
+  }
+
+  if state.process_active == true then
+    local paused = state.paused == true
+    table.insert(children, ui.button({
+      glyph = if paused then "player-play" else "player-pause",
+      variant = "ghost",
+      controlSize = "sm",
+      tooltip = if paused then tr("panel.resume") else tr("panel.pause"),
+      onClick = "onPauseClick",
+    }))
+  end
+
+  local container = if barWidget.isVertical() then ui.column else ui.row
+  barWidget.render(container({ gap = 4, align = "center" }, children))
+  barWidget.setTooltip(tooltip)
 end
 
 noctalia.state.watch("workspace_mirror_state", function(value)
@@ -90,13 +103,6 @@ end
 
 function onClick()
   noctalia.togglePanel(PANEL_ID)
-end
-
-function onMiddleClick()
-  if state.enabled ~= true or state.process_active ~= true then
-    return
-  end
-  noctalia.state.set("workspace_mirror_request", { action = "toggle-pause" })
 end
 
 noctalia.setUpdateInterval(1000)

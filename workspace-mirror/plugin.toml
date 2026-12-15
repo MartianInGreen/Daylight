@@ -22,6 +22,11 @@ max = 3000
 id = "mirror"
 entry = "widget.luau"
 
+  # Middle click toggles the manual pause instead of the host's default
+  # (opening this widget's settings).
+  [widget.actions]
+  middle = "plugin martianingreen/workspace-mirror:mirror-service all toggle-pause"
+
 [[panel]]
 id = "controls"
 entry = "panel.luau"

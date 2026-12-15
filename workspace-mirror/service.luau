@@ -613,6 +613,39 @@ local function onCompositorEvent(event, data)
   end
 end
 
+local function togglePause()
+  if not enabled then
+    return
+  end
+  manualPaused = not manualPaused
+  cancelUnfreeze()
+  saveSelection()
+  if manualPaused then
+    if processActive then
+      if not frozenDesired then
+        setFrozenDesired(true, true)
+      end
+      phase = "paused"
+      message = tr("service.paused")
+      publish()
+    end
+  else
+    if processActive and frozenDesired then
+      local workspace = findWorkspace(selection.workspace)
+      local activeOutput = workspace ~= nil and workspace.output or nil
+      if workspace ~= nil
+        and workspace.active == true
+        and activeOutput ~= selection.target
+        and currentSource == activeOutput
+        and currentTarget == selection.target
+      then
+        setFrozenDesired(false, true)
+      end
+    end
+    reconcile()
+  end
+end
+
 noctalia.state.watch("workspace_mirror_request", function(request)
   if type(request) ~= "table" then
     return
@@ -652,38 +685,15 @@ noctalia.state.watch("workspace_mirror_request", function(request)
       publish()
     end
   elseif request.action == "toggle-pause" then
-    if not enabled then
-      return
-    end
-    manualPaused = not manualPaused
-    cancelUnfreeze()
-    saveSelection()
-    if manualPaused then
-      if processActive then
-        if not frozenDesired then
-          setFrozenDesired(true, true)
-        end
-        phase = "paused"
-        message = tr("service.paused")
-        publish()
-      end
-    else
-      if processActive and frozenDesired then
-        local workspace = findWorkspace(selection.workspace)
-        local activeOutput = workspace ~= nil and workspace.output or nil
-        if workspace ~= nil
-          and workspace.active == true
-          and activeOutput ~= selection.target
-          and currentSource == activeOutput
-          and currentTarget == selection.target
-        then
-          setFrozenDesired(false, true)
-        end
-      end
-      reconcile()
-    end
+    togglePause()
   end
 end)
+
+function onIpc(event, _payload)
+  if event == "toggle-pause" then
+    togglePause()
+  end
+end
 
 
 function onOutputsChanged()
