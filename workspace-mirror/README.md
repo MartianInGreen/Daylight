@@ -10,7 +10,23 @@ being active, the mirror is frozen so the destination keeps showing its last
 frame; when the workspace becomes active again, the live view resumes. Moving
 the workspace to another output restarts the capture on that output.
 
-## Behavior
+## Selected windows only
+
+Pick a source workspace, switch **Whole workspace** to **Selected windows only**,
+click one or more windows, choose a destination and start mirroring. Use
+**Refresh windows** after opening new windows. Stop before changing the selection.
+
+This mode requires Python 3, PyGObject, GTK 4 and `grim` with `-T` support
+(`python-gobject gtk4 grim` on Arch). It captures individual Umbriel toplevel IDs,
+not screen rectangles, so unrelated windows overlapping them are not included.
+The fullscreen GTK grid updates at up to 10 fps and holds its frame on pause or
+workspace switch. It does not change workspace animations or save frames to disk.
+
+Closed windows and windows moved off the source workspace leave black tiles.
+If no selected window can be captured, mirroring stops rather than falling back
+to the full screen. Reopened apps have new IDs and must be selected again.
+
+## Whole workspace behavior
 
 - Pick a workspace and a destination monitor in the panel, then press **Start
   mirroring**.

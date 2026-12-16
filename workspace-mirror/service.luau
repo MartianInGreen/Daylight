@@ -27,7 +27,21 @@ local compositorAvailable = noctalia.compositor.name() == "umbriel"
 
 local workspaces = {}
 local outputs = {}
-local selection = { workspace = nil, target = nil }
+-- nil means whole workspace. An empty window list must never mean that.
+local selection = { workspace = nil, target = nil, windows = nil }
+local windowProcess = false
+
+local function validWindows(ids)
+  if type(ids) ~= "table" or #ids == 0 then
+    return false
+  end
+  for _, id in ipairs(ids) do
+    if type(id) ~= "string" or not string.match(id, "^[%w_-]+$") then
+      return false
+    end
+  end
+  return true
+end
 local enabled = false
 local processActive = false
 local currentSource = nil
@@ -166,7 +180,7 @@ local function setCaptureEnabled(value)
 end
 
 local function publishOverlay(visible)
-  local path = if visible then latestSnapshotPath() else ""
+  local path = if visible and not windowProcess then latestSnapshotPath() else ""
   local actual = visible == true and path ~= ""
   overlayVisible = actual
   noctalia.state.set("workspace_mirror_freeze", {
@@ -233,6 +247,7 @@ local function publish()
     selection = {
       workspace = selection.workspace,
       target = selection.target,
+      windows = selection.windows,
     },
     workspaces = workspaces,
     outputs = outputs,
@@ -240,7 +255,7 @@ local function publish()
     paused = manualPaused,
     process_active = processActive,
   })
-  local shouldCapture = enabled
+  local shouldCapture = not windowProcess and enabled
     and processActive
     and processReady
     and not manualPaused
@@ -265,6 +280,7 @@ local function saveSelection()
     noctalia.json.encode({
       workspace = selection.workspace,
       target = selection.target,
+      windows = selection.windows,
       enabled = enabled,
       paused = manualPaused,
     })
@@ -289,7 +305,10 @@ local function loadSelection()
   if type(decoded.target) == "string" and decoded.target ~= "" then
     selection.target = decoded.target
   end
-  enabled = decoded.enabled == true
+  if decoded.windows ~= nil then
+    selection.windows = if validWindows(decoded.windows) then decoded.windows else {}
+  end
+  enabled = decoded.enabled == true and (selection.windows == nil or validWindows(selection.windows))
   manualPaused = enabled and decoded.paused == true
 end
 
@@ -304,7 +323,8 @@ end
 -- quoted), and takes a few milliseconds so a workspace switch can beat the
 -- first animation frame instead of freezing halfway through it.
 local function sendControl(option)
-  if CTL_FILE == nil then
+  -- Window capture reads the frozen marker directly; it has no FIFO.
+  if windowProcess or CTL_FILE == nil then
     return false
   end
   local command = "printf '%s\\n' "
@@ -433,6 +453,14 @@ end
 local function handleStreamLine(raw)
   local line = noctalia.string.trim(raw or "")
 
+  -- A failed/closed window grid must not restart on the next workspace event.
+  if windowProcess and not stopRequested and (line:match("^failed:") or line:match("^exited:")) then
+    enabled = false
+    manualPaused = false
+    saveSelection()
+    notifyErrorOnce(readError(tr("service.failed")))
+  end
+
   if line == "started" then
     processReady = true
     if processActive and enabled and not stopRequested then
@@ -551,8 +579,13 @@ local function startProcess(source, target)
   if SNAPSHOT_PATH_FILE ~= nil then
     noctalia.removeFile(SNAPSHOT_PATH_FILE)
   end
-  setFrozenDesired(false, false)
-  configureLayer(target)
+  windowProcess = selection.windows ~= nil
+  setFrozenDesired(windowProcess and manualPaused, false)
+  if windowProcess then
+    hideLayer()
+  else
+    configureLayer(target)
+  end
 
   currentSource = source
   currentTarget = target
@@ -574,6 +607,12 @@ local function startProcess(source, target)
     .. shellQuote(DATA_DIR)
     .. " "
     .. shellQuote(SNAPSHOT_DIR)
+  if windowProcess then
+    command = "python3 -u " .. shellQuote(PLUGIN_DIR .. "/scripts/windows.py")
+      .. " " .. shellQuote(DATA_DIR) .. " " .. shellQuote(target)
+      .. " " .. shellQuote(selection.workspace) .. " " .. shellQuote(noctalia.json.encode(selection.windows))
+      .. " 2>" .. shellQuote(ERROR_FILE) .. " || echo failed:windows"
+  end
   local accepted = noctalia.runStream(command, handleStreamLine)
   if not accepted then
     processActive = false
@@ -826,13 +865,23 @@ noctalia.state.watch("workspace_mirror_request", function(request)
     if request.workspace == "" or request.target == "" then
       return
     end
+    if request.mode == "windows" then
+      if not validWindows(request.windows) then
+        return
+      end
+      selection.windows = request.windows
+    elseif request.windows == nil and (request.mode == nil or request.mode == "workspace") then
+      selection.windows = nil
+    else
+      return
+    end
     selection.workspace = request.workspace
     selection.target = request.target
     enabled = true
     manualPaused = false
     cancelUnfreeze()
     notifiedError = false
-    setAnimationSuppressed(true)
+    setAnimationSuppressed(selection.windows == nil)
     saveSelection()
     if processActive then
       stopProcess(true)
@@ -921,7 +970,7 @@ if enabled and (selection.workspace == nil or selection.target == nil) then
   enabled = false
 end
 if enabled then
-  setAnimationSuppressed(true)
+  setAnimationSuppressed(selection.windows == nil)
 end
 publish()
 

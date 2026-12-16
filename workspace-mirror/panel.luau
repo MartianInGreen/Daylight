@@ -18,6 +18,35 @@ local state = noctalia.state.get("workspace_mirror_state")
 
 local selectedWorkspaceId = state.selection and state.selection.workspace or nil
 local selectedTarget = state.selection and state.selection.target or nil
+local windowMode = false
+local selectedIds = {}
+local windows = {}
+local loading = false
+
+local function refreshWindows()
+  if loading then return end
+  loading = true
+  local started = noctalia.runAsync({ "umbriel", "windows", "--json" }, function(result)
+    loading = false
+    local list = result.exitCode == 0 and noctalia.json.decode(result.stdout) or nil
+    windows = if type(list) == "table" then list else {}
+    if opened then render() end
+  end, 2000)
+  if not started then
+    windows = {}
+    loading = false
+  end
+end
+
+local function selectedWindows()
+  local ids = {}
+  for _, window in ipairs(windows) do
+    if window.workspace == selectedWorkspaceId and selectedIds[window.id] then
+      table.insert(ids, window.id)
+    end
+  end
+  return ids
+end
 
 local function tr(key, values)
   return noctalia.tr(key, values)
@@ -124,7 +153,7 @@ local function phaseDetails()
   local phase = state.phase or "stopped"
   if phase == "live" then
     return tr("panel.status.live_title"),
-      tr("panel.status.live_message", {
+      tr(if windowMode then "panel.status.windows_live" else "panel.status.live_message", {
         source = state.source_output or "?",
         target = state.selection and state.selection.target or "?",
       }),
@@ -221,7 +250,8 @@ render = function()
     actionGlyph = if busy then "loader-2" else "player-stop"
     actionVariant = "destructive"
   end
-  local canToggle = not busy and (active or (available and validPair))
+  local hasSelection = not windowMode or (not loading and #selectedWindows() > 0)
+  local canToggle = not busy and (active or (available and validPair and hasSelection))
 
   local hint = nil
   if not available then
@@ -311,6 +341,45 @@ render = function()
     }),
   }
 
+  table.insert(children, 3, ui.select({
+    key = "capture-mode",
+    options = { tr("panel.whole"), tr("panel.specific") },
+    selectedIndex = if windowMode then 1 else 0,
+    enabled = not active and not busy,
+    onChange = "onModeChanged",
+  }))
+  if windowMode then
+    local rows = {}
+    for _, window in ipairs(windows) do
+      local id = window.id
+      if window.workspace == selectedWorkspaceId and type(id) == "string" and (not active or selectedIds[id]) then
+        local label = (window.app_id or "") .. " — " .. (window.title or id)
+        table.insert(rows, ui.button({
+          key = "window:" .. id,
+          text = label,
+          tooltip = label,
+          glyph = if selectedIds[id] then "square-check" else "square",
+          variant = if selectedIds[id] then "primary" else "ghost",
+          enabled = not active and not busy and not loading,
+          onClick = function()
+            selectedIds[id] = not selectedIds[id]
+            render()
+          end,
+        }))
+      end
+    end
+    if #rows == 0 then
+      table.insert(rows, ui.label({ text = tr("panel.no_windows") }))
+    end
+    table.insert(children, 4, ui.scroll({ key = "windows", gap = 4, flexGrow = 1 }, rows))
+    if not active then
+      table.insert(children, 5, ui.button({
+        text = tr("panel.refresh"), variant = "ghost", enabled = not loading,
+        onClick = function() refreshWindows() render() end,
+      }))
+    end
+  end
+
   if hint ~= nil then
     table.insert(children, ui.label({
       text = hint,
@@ -369,6 +438,11 @@ local function syncFromState(value)
   end
   state = value
   if state.selection ~= nil then
+    windowMode = state.selection.windows ~= nil
+    selectedIds = {}
+    for _, id in ipairs(state.selection.windows or {}) do
+      selectedIds[id] = true
+    end
     if type(state.selection.workspace) == "string" then
       selectedWorkspaceId = state.selection.workspace
     end
@@ -391,6 +465,7 @@ end)
 function onOpen(_context)
   opened = true
   syncFromState(noctalia.state.get("workspace_mirror_state"))
+  if windowMode then refreshWindows() end
   render()
 end
 
@@ -402,13 +477,21 @@ function onCloseClicked()
   panel.close()
 end
 
+function onModeChanged(index)
+  windowMode = tonumber(index) == 1
+  if windowMode then refreshWindows() end
+  render()
+end
+
 function onWorkspaceChanged(index, _text)
   local list = workspaceList()
   local selected = list[(tonumber(index) or -1) + 1]
   if selected == nil then
     return
   end
+  selectedIds = {}
   selectedWorkspaceId = selected.id
+  if windowMode then refreshWindows() end
   selectedTarget = nil
   reconcileSelections()
   render()
@@ -461,9 +544,13 @@ function onToggleMirroring()
     return
   end
 
+  local ids = if windowMode then selectedWindows() else nil
+  if windowMode and (loading or #ids == 0) then return end
   requestSerial += 1
   noctalia.state.set("workspace_mirror_request", {
     action = "start",
+    mode = if windowMode then "windows" else "workspace",
+    windows = ids,
     workspace = selectedWorkspaceId,
     target = selectedTarget,
     serial = requestSerial,
