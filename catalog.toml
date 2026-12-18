@@ -32,7 +32,7 @@ dependencies = ["grim", "slurp", "wl-clipboard", "curl", "jq"]
 [[plugin]]
 id = "martianingreen/instabox"
 name = "Instabox"
-version = "1.0.0"
+version = "1.0.1"
 author = "MartianInGreen"
 license = "MIT"
 icon = "server"
