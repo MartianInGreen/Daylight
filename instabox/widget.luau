@@ -18,13 +18,23 @@ local function refresh()
       return
     end
     local running = 0
+    local ci = 0
     for _, m in ipairs(machines) do
       if m.state == "running" then
-        running = running + 1
+        local name = tostring(m.name or m.id or "")
+        if string.sub(name, 1, 3) == "gh-" then
+          ci = ci + 1
+        else
+          running = running + 1
+        end
       end
     end
-    barWidget.setText(tostring(running))
-    barWidget.setTooltip(noctalia.tr("widget.tooltip", { running = running, total = #machines }))
+    local text = tostring(running)
+    if ci > 0 then
+      text = text .. " (" .. tostring(ci) .. ")"
+    end
+    barWidget.setText(text)
+    barWidget.setTooltip(noctalia.tr("widget.tooltip", { running = running + ci, total = #machines }))
   end)
 end
 
