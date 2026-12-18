@@ -285,6 +285,27 @@ local function machineRow(m, g, showDetail)
   }, cells)
 end
 
+local function ciSummaryRow(count, g)
+  return ui.row({
+    key = "ci:" .. g.id,
+    height = ROW_H,
+    gap = 10,
+    paddingH = 12,
+    align = "center",
+    fill = g.fill,
+    radius = 10,
+  }, {
+    ui.glyph({ name = g.glyph, size = 14, color = g.color, width = 16 }),
+    ui.label({
+      text = noctalia.tr("panel.ci_boxes", { count = tostring(count) }),
+      color = "on_surface",
+      maxLines = 1,
+      flexGrow = 1,
+    }),
+    ui.box({ width = ACTIONS_W, height = BTN }),
+  })
+end
+
 local function sectionHeader(g, count)
   return ui.row({ gap = 6, align = "center", paddingH = 4 }, {
     ui.label({
@@ -332,8 +353,17 @@ local function machineList()
         return string.lower(tostring(a.name)) < string.lower(tostring(b.name))
       end)
       local section = { sectionHeader(g, #list) }
+      local ciCount = 0
       for _, m in ipairs(list) do
-        table.insert(section, machineRow(m, g, showDetail))
+        local name = tostring(m.name or m.id or "")
+        if g.id == "running" and string.sub(name, 1, 3) == "gh-" then
+          ciCount = ciCount + 1
+        else
+          table.insert(section, machineRow(m, g, showDetail))
+        end
+      end
+      if ciCount > 0 then
+        table.insert(section, ciSummaryRow(ciCount, g))
       end
       table.insert(rows, ui.column({ key = "g:" .. g.id, gap = 6 }, section))
     end
@@ -477,7 +507,7 @@ render = function()
   end
   table.insert(children, ui.separator({}))
   table.insert(children, ui.scroll({ key = "list", gap = 14, flexGrow = 1 }, machineList()))
-  panel.render(ui.column({ gap = 12, padding = 16 }, children))
+  panel.render(ui.column({ flexGrow = 1, gap = 12, padding = 16 }, children))
 end
 
 function onOpen(_context)

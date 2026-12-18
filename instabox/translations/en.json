@@ -25,6 +25,7 @@
   "group.paused": "Paused",
   "group.stopped": "Stopped",
   "group.other": "Changing",
+  "panel.ci_boxes": "{count} × CI Boxes",
   "busy.suspend": "Pausing…",
   "busy.resume": "Resuming…",
   "busy.start": "Starting…",
